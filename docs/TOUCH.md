@@ -24,7 +24,7 @@ symboles, chaines, `IKCONFIG`), l'overlay `dtbo` stock de l'unite et ses journau
 | Hynitron **CST340**, **CJT540** | `Hyn_device` (`mediatek,cap_touch_cst`, firmwares `HYN_CST3_1.bin`, `HYN_CST5_1.bin`) | oui : pilote Linux officiel `hynitron_cstxxx` (CST3xx) retroporte, aussi sur `mediatek,cap_touch_cst` | [torvalds/linux](https://github.com/torvalds/linux/blob/master/drivers/input/touchscreen/hynitron_cstxxx.c) |
 | Synaptics TouchComm (TCM2) | `synaptics_tcm_i2c`, `CONFIG_TOUCHSCREEN_SYNA_TCM2` | **non** | seule source publique : celle de Samsung, liee au format de rapport des firmwares Samsung |
 | Synaptics RMI4 (DSX) | `synaptics_dsx` (`synaptics_dsx_i2c.c`, `rmi_dev`, `fw_update`, `test_reporting`) | **non** | pilotes generiques Synaptics publics ([synaptics-dsx-v2.1](https://github.com/synaptics-touch/synaptics-dsx-v2.1)), mais pas la variante MediaTek du stock ni son noeud de device tree |
-| Sitronix **ST7123** (TDDI) | `sitronix_ts_i2c` / `sitronix_ts_spi` (« MTK_TPD ») | **non** | aucune source publique de la variante MediaTek trouvee |
+| Sitronix **ST7123** (TDDI) | `sitronix_ts_i2c` / `sitronix_ts_spi` (« MTK_TPD ») | **non** | aucune source publique de la variante MediaTek trouvee ; protocole publie (espp, MIT), voir « Pilotes manquants » |
 | Jadard **JD9366T** (TDDI) | `jadard_tp` (`module_jd9366t_flash`) | **non** | aucune source publique trouvee |
 
 TDDI : la meme puce pilote l'ecran et le tactile. Le cote ecran passe par `lcm_driver_common`, configure par la
@@ -115,7 +115,11 @@ L'IRQ du tactile n'est pas une source de reveil. `mtk_tpd.sleep_on_blank=1` (lig
   - Himax HX83102**J** : `drivers/input/touchscreen/himax/himax_ic_hx83102j` (memes depots) ;
   - Synaptics TouchComm v2 : `drivers/input/touchscreen/synaptics_tcm2` de
     [Halk56855/android_kernel_samsung_a045](https://github.com/Halk56855/android_kernel_samsung_a045).
-- Sitronix ST7123 : toujours aucune source ; le protocole de la puce est publie par Sitronix.
+- Sitronix ST7123 : pas de pilote Linux public, mais le protocole est publie sous licence MIT par Espressif
+  ([espp `st7123touch` 1.4.5](https://components.espressif.com/components/espp/st7123touch/versions/1.4.5/readme),
+  [code](https://github.com/esp-cpp/espp/blob/main/components/st7123touch/include/st7123touch.hpp)). Verifie sur le
+  stock `#72` (desassemblage de `sitronix_ts_i2c_probe`, `_i2c_read`, `_get_max_touches`, `_irq_handler`) : meme
+  protocole, voir le tableau plus bas.
 - **Mesure sur le noyau stock `#72`** (celui de `prebuilt/kernel` de la branche `twrp` du depot device) : fonctions du
   pilote stock retrouvees par leur nom dans la meilleure source publique (le contenu peut differer) :
 
@@ -127,5 +131,20 @@ L'IRQ du tactile n'est pas une source de reveil. `mtk_tpd.sleep_on_blank=1` (lig
   | FocalTech FT8201 (V3.4) | 116 | `focaltech_touch_v3` (V3.0) | 84 % | 10 % |
   | ILITEK V3 (3.0.12) | 196 | `ILITEK_V3` (3.0.3) | 70 % | 22 % |
   | Synaptics DSX | 237 | `synaptics-dsx-v2.1` | 24 % | 68 % |
-  | Sitronix ST7123 | 247 | aucune | 0 % | 100 % |
+  | Sitronix ST7123 | 247 | protocole espp (MIT) | 0 % | toucher : ~10 fonctions ; le reste (firmware, tests, gestes) n'est pas utile |
+- **Sitronix ST7123, protocole** (espp + stock `#72`) :
+
+  | Point | Valeur |
+  |---|---|
+  | Adresse I2C | `0x55` ; registres sur 16 bits, poids fort d'abord |
+  | Identifiant | registre `0x00F4`, 1 octet (lu au sondage) |
+  | Nombre de doigts | registre `0x0009`, 1 octet |
+  | Interruption | lecture de `7 x doigts + 5` octets depuis `0x0010` : en-tete 4 octets, points de 7 octets (depuis `0x0014`), 1 octet de somme |
+  | Point | `p0 & 0x80` = doigt pose ; x = `(p0 & 0x3F) << 8 \| p1` ; y = `(p2 & 0x3F) << 8 \| p3` |
+  | En-tete, octet 0 | bit 7 = reset demande par la puce ; bit 3 = coordonnees presentes ; bits 4-6 = proximite |
+  | Somme | depart `0x5A` ; pour chaque octet `s += b` puis octet bas tourne d'un bit a gauche ; en-tete puis points |
+  | Reset (stock) | broche reset TPD a 0, 20 ms, a 1, 20 ms, puis INT en interruption (Espressif dit de ne pas toucher TP_RST : propre a sa carte) |
+  | Rapport | protocole B (`ABS_MT_SLOT`, `ABS_MT_POSITION_X/Y`, `ABS_MT_TOUCH_MAJOR` = 1, `ABS_MT_PRESSURE` = 255) |
+
+  Un pilote TPD minimal fait environ 300 lignes ; sans unite ST7123 connue, il ne serait teste qu'a la compilation.
 - Calibration : rien a ajouter ; `pointercal*.xml` du stock ne concerne que les Goodix GT9xx (voir plus haut).
