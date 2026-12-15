@@ -99,3 +99,59 @@ dort. Au rallumage, le Goodix ne repond plus sans le reset (essai du noyau r151,
 alors par un sommeil puis le reveil normal, qui le resette (`touch kept awake while the screen was off: reset`).
 L'IRQ du tactile n'est pas une source de reveil. `mtk_tpd.sleep_on_blank=1` (ligne de commande, ou
 `/sys/module/mtk_tpd/parameters/sleep_on_blank` a chaud) remet le sommeil du stock.
+
+## Pilotes manquants : pistes (15/12/2026)
+
+- **Noyau stock 2024** (`4.9.117+ #3`, 12/03/2024, unite 1024 x 600 d'un testeur, dalle Goodix) : il contient les
+  pilotes Goodix, FocalTech, Hynitron (`cst3xx`) et **Jadard JD9366T** (150 fonctions, `module_jd9366t_*`,
+  `jadard_mcu_*` ; detection en mode « backdoor », ID puce `0x9032`). Il n'a ni Synaptics, ni Sitronix, ni Himax, ni
+  ILITEK : ceux-la ne sont que dans les noyaux stock plus recents (`#25`, `#72`).
+- **Sources publiques trouvees** dans les noyaux Samsung MT6765 (GPL, Linux 4.19) :
+  - Jadard : `drivers/input/touchscreen/mediatek/jdchipset` (version 01.01, puce JD9365T, ID `0x9383`, cadre TPD
+    MediaTek) de [Tomkun-desu/android_kernel_samsung_a04e](https://github.com/Tomkun-desu/android_kernel_samsung_a04e) :
+    132 des 150 fonctions du pilote stock y existent (nom de puce mis a part) ; il manque la partie propre a la
+    JD9366T (18 fonctions, ~1 100 instructions : acces « backdoor » et DBIC, sommeil, bords, modes MP) et
+    l'enregistrement TPD du stock ;
+  - Himax HX83102**J** : `drivers/input/touchscreen/himax/himax_ic_hx83102j` (memes depots) ;
+  - Synaptics TouchComm v2 : `drivers/input/touchscreen/synaptics_tcm2` de
+    [Halk56855/android_kernel_samsung_a045](https://github.com/Halk56855/android_kernel_samsung_a045).
+- Sitronix ST7123 : pas de pilote Linux public, mais le protocole est publie sous licence MIT par Espressif
+  ([espp `st7123touch` 1.4.5](https://components.espressif.com/components/espp/st7123touch/versions/1.4.5/readme),
+  [code](https://github.com/esp-cpp/espp/blob/main/components/st7123touch/include/st7123touch.hpp)). Verifie sur le
+  stock `#72` (desassemblage de `sitronix_ts_i2c_probe`, `_i2c_read`, `_get_max_touches`, `_irq_handler`) : meme
+  protocole, voir le tableau plus bas.
+- **Mesure sur le noyau stock `#72`** (celui de `prebuilt/kernel` de la branche `twrp` du depot device) : fonctions du
+  pilote stock retrouvees par leur nom dans la meilleure source publique (le contenu peut differer) :
+
+  | Puce | Pilote stock | Source publique | Fonctions trouvees | Code restant |
+  |---|---|---|---|---|
+  | Himax HX83102D / E / J | 226 fonctions | Samsung A04e `himax/` (avec `himax_ic_hx83102j`) | 95 % | 1 % : enregistrement TPD |
+  | Synaptics TCM2 | 88 | Samsung A045 `synaptics_tcm2` | 77 % | 8 % : `syna_cdev_*`, TPD, TouchComm |
+  | Jadard JD9366T | 148 | Samsung A04e `jdchipset` (JD9365T) | 87 % | 13 %, dont 6 % de test d'usine |
+  | FocalTech FT8201 (V3.4) | 116 | `focaltech_touch_v3` (V3.0) | 84 % | 10 % |
+  | ILITEK V3 (3.0.12) | 196 | `ILITEK_V3` (3.0.3) | 70 % | 22 % |
+  | Synaptics DSX | 237 | `synaptics-dsx-v2.1` | 24 % | 68 % |
+  | Sitronix ST7123 | 247 | protocole espp (MIT) | 0 % | toucher : ~10 fonctions ; le reste (firmware, tests, gestes) n'est pas utile |
+- **Sitronix ST7123, protocole** (espp + stock `#72`) :
+
+  | Point | Valeur |
+  |---|---|
+  | Adresse I2C | `0x55` ; registres sur 16 bits, poids fort d'abord |
+  | Identifiant | registre `0x00F4`, 1 octet (lu au sondage) |
+  | Nombre de doigts | registre `0x0009`, 1 octet |
+  | Interruption | lecture de `7 x doigts + 5` octets depuis `0x0010` : en-tete 4 octets, points de 7 octets (depuis `0x0014`), 1 octet de somme |
+  | Point | `p0 & 0x80` = doigt pose ; x = `(p0 & 0x3F) << 8 \| p1` ; y = `(p2 & 0x3F) << 8 \| p3` |
+  | En-tete, octet 0 | bit 7 = reset demande par la puce ; bit 3 = coordonnees presentes ; bits 4-6 = proximite |
+  | Somme | depart `0x5A` ; pour chaque octet `s += b` puis octet bas tourne d'un bit a gauche ; en-tete puis points |
+  | Reset (stock) | broche reset TPD a 0, 20 ms, a 1, 20 ms, puis INT en interruption (Espressif dit de ne pas toucher TP_RST : propre a sa carte) |
+  | Rapport | protocole B (`ABS_MT_SLOT`, `ABS_MT_POSITION_X/Y`, `ABS_MT_TOUCH_MAJOR` = 1, `ABS_MT_PRESSURE` = 255) |
+
+  Pilote LibreHU (ecrit depuis ce protocole, rien de copie) : `drivers/input/touchscreen/mediatek/sitronix_st7123`
+  (`CONFIG_TOUCHSCREEN_MTK_SITRONIX_ST7123`), lie en dernier : il n'est essaye que si aucun autre pilote n'a trouve sa
+  dalle, donc il ne change rien sur une unite Goodix. Toucher seulement (protocole B, jusqu'a 10 doigts, somme de
+  controle si la puce l'annonce, reset demande par la puce, veille par le bit 1 du registre `0x0002`). Coordonnees
+  mises a l'echelle de la resolution de la puce (registre `0x0005`) vers celle de l'ecran ; dalle montee autrement :
+  `st7123_tpd.swap_xy=1`, `st7123_tpd.invert_x=1`, `st7123_tpd.invert_y=1` (ligne de commande, ou
+  `/sys/module/st7123_tpd/parameters/` a chaud). Sans unite ST7123 connue : teste a la compilation seulement ; le
+  journal du noyau dit `st7123 ... Sitronix ST7123 ready` quand la puce est trouvee.
+- Calibration : rien a ajouter ; `pointercal*.xml` du stock ne concerne que les Goodix GT9xx (voir plus haut).
