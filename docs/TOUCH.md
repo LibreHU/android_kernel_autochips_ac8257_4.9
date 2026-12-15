@@ -99,3 +99,21 @@ dort. Au rallumage, le Goodix ne repond plus sans le reset (essai du noyau r151,
 alors par un sommeil puis le reveil normal, qui le resette (`touch kept awake while the screen was off: reset`).
 L'IRQ du tactile n'est pas une source de reveil. `mtk_tpd.sleep_on_blank=1` (ligne de commande, ou
 `/sys/module/mtk_tpd/parameters/sleep_on_blank` a chaud) remet le sommeil du stock.
+
+## Pilotes manquants : pistes (15/12/2026)
+
+- **Noyau stock 2024** (`4.9.117+ #3`, 12/03/2024, unite 1024 x 600 d'un testeur, dalle Goodix) : il contient les
+  pilotes Goodix, FocalTech, Hynitron (`cst3xx`) et **Jadard JD9366T** (150 fonctions, `module_jd9366t_*`,
+  `jadard_mcu_*` ; detection en mode « backdoor », ID puce `0x9032`). Il n'a ni Synaptics, ni Sitronix, ni Himax, ni
+  ILITEK : ceux-la ne sont que dans les noyaux stock plus recents (`#25`, `#72`).
+- **Sources publiques trouvees** dans les noyaux Samsung MT6765 (GPL, Linux 4.19) :
+  - Jadard : `drivers/input/touchscreen/mediatek/jdchipset` (version 01.01, puce JD9365T, ID `0x9383`, cadre TPD
+    MediaTek) de [Tomkun-desu/android_kernel_samsung_a04e](https://github.com/Tomkun-desu/android_kernel_samsung_a04e) :
+    132 des 150 fonctions du pilote stock y existent (nom de puce mis a part) ; il manque la partie propre a la
+    JD9366T (18 fonctions, ~1 100 instructions : acces « backdoor » et DBIC, sommeil, bords, modes MP) et
+    l'enregistrement TPD du stock ;
+  - Himax HX83102**J** : `drivers/input/touchscreen/himax/himax_ic_hx83102j` (memes depots) ;
+  - Synaptics TouchComm v2 : `drivers/input/touchscreen/synaptics_tcm2` de
+    [Halk56855/android_kernel_samsung_a045](https://github.com/Halk56855/android_kernel_samsung_a045).
+- Sitronix ST7123 : toujours aucune source ; le protocole de la puce est publie par Sitronix.
+- Calibration : rien a ajouter ; `pointercal*.xml` du stock ne concerne que les Goodix GT9xx (voir plus haut).
