@@ -364,7 +364,11 @@ static int dev_mkdir(char *name, umode_t mode)
 	ILI_INFO("mkdir: %s\n", name);
 	fs = get_fs();
 	set_fs(KERNEL_DS);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+	err = sys_mkdir((const char __user *)name, mode);
+#else
 	err = ksys_mkdir(name, mode);
+#endif
 	set_fs(fs);
 
 	return err;
