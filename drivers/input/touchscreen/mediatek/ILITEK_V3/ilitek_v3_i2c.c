@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) ILI Corporation. and/or its subsidiaries.
+ */
+
 /*
  * ILITEK Touch IC driver
  *
@@ -20,7 +25,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
-#include "ili9881x.h"
+#include "ilitek_v3.h"
 
 struct touch_bus_info {
 	struct i2c_driver bus_driver;
@@ -105,6 +110,9 @@ static int core_i2c_write(void *buf, int len)
 
 	if (i2c_transfer(ilits->i2c->adapter, msgs, 1) != 1)
 		ret = -1;
+
+	if (!atomic_read(&ilits->ice_stat))
+		 mdelay(1);
 
 	ipio_kfree((void **)&mpbuf);
 	return ret;
@@ -369,18 +377,20 @@ static int ilitek_i2c_probe(struct i2c_client *i2c, const struct i2c_device_id *
 #endif
 
 	ilits->actual_tp_mode = P5_X_FW_AP_MODE;
+	ilits->tp_data_mode = AP_MODE;
 
 	if (TDDI_RST_BIND)
-		ilits->reset = TP_IC_WHOLE_RST;
+		ilits->reset = TP_IC_WHOLE_RST_WITH_FLASH;
 	else
 		ilits->reset = TP_HW_RST_ONLY;
 
-	ilits->rst_edge_delay = 100;
+	ilits->rst_edge_delay = 40;
 	ilits->fw_open = FILP_OPEN;
 	ilits->fw_upgrade_mode = UPGRADE_FLASH;
 	ilits->mp_move_code = ili_move_mp_code_flash;
 	ilits->gesture_move_code = ili_move_gesture_code_flash;
 	ilits->esd_recover = ili_wq_esd_i2c_check;
+	ilits->esd_func_ctrl = ENABLE_WQ_ESD;
 	ilits->ges_recover = ili_touch_esd_gesture_flash;
 	ilits->gesture_mode = DATA_FORMAT_GESTURE_INFO;
 	ilits->gesture_demo_ctrl = DISABLE;
@@ -388,9 +398,12 @@ static int ilitek_i2c_probe(struct i2c_client *i2c, const struct i2c_device_id *
 	ilits->report = ENABLE;
 	ilits->netlink = DISABLE;
 	ilits->dnp = DISABLE;
-	ilits->irq_tirgger_type = IRQF_TRIGGER_FALLING;
+	ilits->irq_tirgger_type = IRQF_TRIGGER_RISING;//IRQF_TRIGGER_FALLING;
 	ilits->info_from_hex = DISABLE;
 	ilits->wait_int_timeout = AP_INT_TIMEOUT;
+#if MULTI_REPORT_RATE
+	ilits->current_report_rate_mode = DDI60_TP120; /*Default report mode*/
+#endif
 
 #if ENABLE_GESTURE
 	ilits->gesture = DISABLE;
@@ -460,11 +473,13 @@ int ili_interface_dev_init(struct ilitek_hwif_info *hwif)
 	return i2c_add_driver(&info->bus_driver);
 }
 
-void ili_interface_dev_exit(struct ilitek_ts_data *ts)
+void ili_interface_dev_exit(struct ilitek_ts_data *ts, bool flag)
 {
 	struct touch_bus_info *info = (struct touch_bus_info *)ilits->hwif->info;
 
 	ILI_INFO("remove i2c dev\n");
-	i2c_del_driver(&info->bus_driver);
-	ipio_kfree((void **)&info);
+	if (flag == ENABLE) {
+		i2c_del_driver(&info->bus_driver);
+		ipio_kfree((void **)&info);
+	}
 }

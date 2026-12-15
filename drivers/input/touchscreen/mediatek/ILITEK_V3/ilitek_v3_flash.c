@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) ILI Corporation. and/or its subsidiaries.
+ */
+
 /*
  * ILITEK Touch IC driver
  *
@@ -20,7 +25,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
-#include "ili9881x.h"
+#include "ilitek_v3.h"
 
 #define UPDATE_PASS		0
 #define UPDATE_FAIL		-1
@@ -108,6 +113,10 @@ static int ilitek_tddi_fw_iram_read(u8 *buf, u32 start, int len)
 		loop = len / limit;
 
 	for (cnt = 0, addr = start; cnt < loop; cnt++, addr += limit) {
+		tmp_len = len - cnt * limit;
+		ilits->fw_update_stat = ((len - tmp_len) * 100) / len;
+		ILI_DBG("Reading iram data .... %d%c", ilits->fw_update_stat, '%');
+
 		if (tmp_len > limit)
 			tmp_len = limit;
 
@@ -126,14 +135,11 @@ static int ilitek_tddi_fw_iram_read(u8 *buf, u32 start, int len)
 			return -ENODEV;
 		}
 
-		tmp_len = len - cnt * limit;
-		ilits->fw_update_stat = ((len - tmp_len) * 100) / len;
-		ILI_DBG("Reading iram data .... %d%c", ilits->fw_update_stat, '%');
 	}
 	return 0;
 }
 
-int ili_fw_dump_iram_data(u32 start, u32 end, bool save)
+int ili_fw_dump_iram_data(u32 start, u32 end, bool save, bool mcu)
 {
 	struct file *f = NULL;
 	mm_segment_t old_fs;
@@ -141,7 +147,7 @@ int ili_fw_dump_iram_data(u32 start, u32 end, bool save)
 	int i, ret, len;
 	u8 *fw_buf = NULL;
 
-	if (ili_ice_mode_ctrl(ENABLE, OFF) < 0) {
+	if (ili_ice_mode_ctrl(ENABLE, mcu) < 0) {
 		ILI_ERR("Enable ice mode failed\n");
 		ret = -1;
 		goto out;
@@ -177,7 +183,6 @@ int ili_fw_dump_iram_data(u32 start, u32 end, bool save)
 	}
 
 	old_fs = get_fs();
-	set_fs(get_ds());
 	set_fs(KERNEL_DS);
 	pos = 0;
 	vfs_write(f, fw_buf, len, &pos);
@@ -186,7 +191,7 @@ int ili_fw_dump_iram_data(u32 start, u32 end, bool save)
 	ILI_INFO("Save iram data to %s\n", DUMP_IRAM_PATH);
 
 out:
-	ili_ice_mode_ctrl(DISABLE, OFF);
+	ili_ice_mode_ctrl(DISABLE, mcu);
 	ILI_INFO("Dump IRAM %s\n", (ret < 0) ? "FAIL" : "SUCCESS");
 	ipio_kfree((void **)&fw_buf);
 	return ret;
@@ -359,7 +364,7 @@ static void ilitek_tddi_flash_write_enable(void)
 		ILI_ERR("Pull CS high failed\n");
 }
 
-u32 ili_fw_read_hw_crc(u32 start, u32 end, u32 *flash_crc)
+int ili_fw_read_hw_crc(u32 start, u32 end, u32 *flash_crc)
 {
 	int retry = 100;
 	u32 busy = 0;
@@ -486,7 +491,7 @@ static int ilitek_tddi_fw_read_flash_data(u32 start, u32 end, u8 *data, int len)
 	return 0;
 }
 
-int ili_fw_dump_flash_data(u32 start, u32 end, bool user)
+int ili_fw_dump_flash_data(u32 start, u32 end, bool user, bool mcu)
 {
 	struct file *f = NULL;
 	u8 *buf = NULL;
@@ -502,7 +507,7 @@ int ili_fw_dump_flash_data(u32 start, u32 end, bool user)
 		goto out;
 	}
 
-	ret = ili_ice_mode_ctrl(ENABLE, OFF);
+	ret = ili_ice_mode_ctrl(ENABLE, mcu);
 	if (ret < 0)
 		goto out;
 
@@ -530,7 +535,6 @@ int ili_fw_dump_flash_data(u32 start, u32 end, bool user)
 		goto out;
 
 	old_fs = get_fs();
-	set_fs(get_ds());
 	set_fs(KERNEL_DS);
 	pos = 0;
 	vfs_write(f, buf, length, &pos);
@@ -539,7 +543,7 @@ int ili_fw_dump_flash_data(u32 start, u32 end, bool user)
 	ipio_vfree((void **)&buf);
 
 out:
-	ili_ice_mode_ctrl(DISABLE, OFF);
+	ili_ice_mode_ctrl(DISABLE, mcu);
 	ILI_INFO("Dump flash %s\n", (ret < 0) ? "FAIL" : "SUCCESS");
 	return ret;
 }
@@ -643,7 +647,7 @@ static int ilitek_fw_check_ddi_chunk(u8 *pfw)
 		ILI_ERR("Failed to read mp data block from fw\n");
 		goto dma;
 	}
-	ipio_memcpy(&pfw[start], fw_flash_tmp + 6, DDI_RSV_BK_SIZE, MAX_HEX_FILE_SIZE- start);
+	ipio_memcpy(&pfw[start], fw_flash_tmp + 6, DDI_RSV_BK_SIZE, MAX_HEX_FILE_SIZE - start);
 
 	goto out;
 
@@ -732,8 +736,6 @@ static int ilitek_tddi_flash_fw_crc_check(u8 *pfw, bool check_fw_ver)
 	}
 
 	if (check_fw_ver) {
-		/* Check FW version */
-		ILI_INFO("New FW ver = 0x%x, Current FW ver = 0x%x\n", tfd.new_fw_cb, ilits->chip->fw_ver);
 		if (tfd.new_fw_cb != ilits->chip->fw_ver) {
 			ILI_INFO("FW version not matched\n");
 			return UPDATE_FAIL;
@@ -845,11 +847,17 @@ static int ilitek_tddi_fw_flash_program(u8 *pfw)
 	return UPDATE_PASS;
 }
 
-static int ilitek_tddi_fw_flash_erase(void)
+static int ilitek_tddi_fw_flash_erase(bool mcu)
 {
 	int ret = 0;
 	u32 i = 0, addr = 0, recv_addr = 0;
 	bool bk_erase = false;
+	bool ice = atomic_read(&ilits->ice_stat);
+
+	if (!ice) {
+		if (ili_ice_mode_ctrl(ENABLE, mcu) < 0)
+			ILI_ERR("Enable ice mode failed while erasing flash\n");
+	}
 
 	for (i = 0; i < FW_BLOCK_INFO_NUM; i++) {
 		if (fbi[i].end == 0)
@@ -904,26 +912,42 @@ static int ilitek_tddi_fw_flash_erase(void)
 			}
 		}
 	}
+	if (!ice) {
+		if (ili_ice_mode_ctrl(DISABLE, mcu) < 0)
+			ILI_ERR("Disable ice mode failed after erase flash\n");
+	}
 	return UPDATE_PASS;
 }
 
-static int ilitek_fw_flash_upgrade(u8 *pfw)
+static int ilitek_fw_flash_upgrade(u8 *pfw, bool mcu)
 {
 	int ret = UPDATE_PASS;
+	bool hex_info = ilits->info_from_hex;
 	if (ili_reset_ctrl(ilits->reset) < 0) {
 		ILI_ERR("TP reset failed during flash progam\n");
 		return -EFW_REST;
 	}
 
 	ilitek_fw_check_ddi_chunk(pfw);
+	if (hex_info)
+		ilits->info_from_hex = DISABLE;
 
-	ret = ili_ice_mode_ctrl(ENABLE, OFF);
+	if (ili_ic_get_fw_ver() < 0) {
+		ILI_INFO("Failed to get fw ver\n");
+	}
+
+	if (hex_info)
+		ilits->info_from_hex = ENABLE;
+
+	/* Check FW version */
+	ILI_INFO("New FW ver = 0x%x, Current FW ver = 0x%x\n", tfd.new_fw_cb, ilits->chip->fw_ver);
+	ret = ili_ice_mode_ctrl(ENABLE, mcu);
 	if (ret < 0)
 		return -EFW_ICE_MODE;
 
 	ret = ilitek_tddi_flash_fw_crc_check(pfw, true);
 	if (ret == UPDATE_PASS) {
-		if (ili_ice_mode_ctrl(DISABLE, OFF) < 0) {
+		if (ili_ice_mode_ctrl(DISABLE, mcu) < 0) {
 			ILI_ERR("Disable ice mode failed, call reset instead\n");
 			if (ili_reset_ctrl(ilits->reset) < 0) {
 				ILI_ERR("TP reset failed during flash progam\n");
@@ -936,7 +960,7 @@ static int ilitek_fw_flash_upgrade(u8 *pfw)
 		ILI_INFO("Flash FW and target file FW are different, do upgrade\n");
 	}
 
-	ret = ilitek_tddi_fw_flash_erase();
+	ret = ilitek_tddi_fw_flash_erase(mcu);
 	if (ret == UPDATE_FAIL)
 		return -EFW_ERASE;
 
@@ -1018,10 +1042,12 @@ static void ilitek_tddi_fw_update_block_info(u8 *pfw)
 
 	/* Get hex report info block*/
 	ipio_memcpy(&ilits->rib, ilits->fw_info, sizeof(ilits->rib), sizeof(ilits->rib));
+	ilits->rib.nReportResolutionMode = (ilits->chip->core_ver >= CORE_VER_1470) ? (ilits->rib.nReportResolutionMode & 0x07) : POSITION_LOW_RESOLUTION;
+	ilits->rib.nCustomerType = (ilits->chip->core_ver >= CORE_VER_1470) ? ilits->rib.nCustomerType : POSITION_CUSTOMER_TYPE_OFF;
 	ILI_INFO("report_info_block : nReportByPixel = %d, nIsHostDownload = %d, nIsSPIICE = %d, nIsSPISLAVE = %d\n",
 		ilits->rib.nReportByPixel, ilits->rib.nIsHostDownload, ilits->rib.nIsSPIICE, ilits->rib.nIsSPISLAVE);
-	ILI_INFO("report_info_block : nIsI2C = %d, nReserved00 = %d, nReserved01 = %x, nReserved02 = %x,  nReserved03 = %x\n",
-		ilits->rib.nIsI2C, ilits->rib.nReserved00, ilits->rib.nReserved01, ilits->rib.nReserved02, ilits->rib.nReserved03);
+	ILI_INFO("report_info_block : nIsI2C = %d, nReserved00 = %d, nCustomerType = %d, nReportResolutionMode = %d, nReserved02 = %x,  nReserved03 = %x\n",
+		ilits->rib.nIsI2C, ilits->rib.nReserved00, ilits->rib.nCustomerType, ilits->rib.nReportResolutionMode, ilits->rib.nReserved02, ilits->rib.nReserved03);
 
 	/* Calculate update address */
 	ILI_INFO("New FW ver = 0x%x\n", tfd.new_fw_cb);
@@ -1075,6 +1101,8 @@ static int ilitek_tddi_fw_ili_convert(u8 *pfw)
 
 		/* AF tag */
 		num = i + 1;
+		if (num >= FW_BLOCK_INFO_NUM)
+			break;
 		if (((blk_map >> i) & 0x01) == 0x01) {
 			fbi[num].start = (CTPM_FW[132 + i * 6] << 16) | (CTPM_FW[133 + i * 6] << 8) | CTPM_FW[134 + i * 6];
 			fbi[num].end = (CTPM_FW[135 + i * 6] << 16) | (CTPM_FW[136 + i * 6] << 8) |  CTPM_FW[137 + i * 6];
@@ -1187,7 +1215,7 @@ static int ilitek_tddi_fw_hex_convert(u8 *phex, int size, u8 *pfw)
 
 static int ilitek_tdd_fw_hex_open(u8 op, u8 *pfw)
 {
-	int ret =0, fsize = 0;
+	int ret = 0, fsize = 0;
 	const struct firmware *fw = NULL;
 	struct file *f = NULL;
 	mm_segment_t old_fs;
@@ -1268,7 +1296,6 @@ static int ilitek_tdd_fw_hex_open(u8 op, u8 *pfw)
 
 		/* ready to map user's memory to obtain data by reading files */
 		old_fs = get_fs();
-		set_fs(get_ds());
 		set_fs(KERNEL_DS);
 		pos = 0;
 		vfs_read(f, (u8 *)ilits->tp_fw.data, fsize, &pos);
@@ -1346,8 +1373,30 @@ int ili_fw_upgrade(int op)
 		}
 	}
 
+#if (ENGINEER_FLOW)
+	if (!ilits->eng_flow) {
+		do {
+			ret = ilitek_fw_flash_upgrade(pfw, OFF);
+			if (ret == UPDATE_PASS)
+				break;
+
+			ILI_ERR("Upgrade failed, do retry!\n");
+		} while (--retry > 0);
+
+		if (ret != UPDATE_PASS) {
+			ILI_ERR("Failed to upgrade fw %d times, erasing flash\n", retry);
+			if (ilitek_tddi_fw_flash_erase(OFF) < 0)
+				ILI_ERR("Failed to erase flash\n");
+			if (ili_reset_ctrl(ilits->reset) < 0)
+				ILI_ERR("TP reset failed after erase flash\n");
+		}
+	} else {
+		ILI_ERR("eng_flow do reset!\n");
+		ili_reset_ctrl(ilits->reset);
+	}
+#else
 	do {
-		ret = ilitek_fw_flash_upgrade(pfw);
+		ret = ilitek_fw_flash_upgrade(pfw, OFF);
 		if (ret == UPDATE_PASS)
 			break;
 
@@ -1356,15 +1405,12 @@ int ili_fw_upgrade(int op)
 
 	if (ret != UPDATE_PASS) {
 		ILI_ERR("Failed to upgrade fw %d times, erasing flash\n", retry);
-                if (ili_ice_mode_ctrl(ENABLE, OFF) < 0)
-                        ILI_ERR("Enable ice mode failed while erasing flash\n");
-                if (ilitek_tddi_fw_flash_erase() < 0)
-                        ILI_ERR("Failed to erase flash\n");
-                if (ili_ice_mode_ctrl(DISABLE, OFF) < 0)
-                        ILI_ERR("Disable ice mode failed after erase flash\n");
-                if (ili_reset_ctrl(ilits->reset) < 0)
-                        ILI_ERR("TP reset failed after erase flash\n");
+		if (ilitek_tddi_fw_flash_erase(OFF) < 0)
+			ILI_ERR("Failed to erase flash\n");
+		if (ili_reset_ctrl(ilits->reset) < 0)
+			ILI_ERR("TP reset failed after erase flash\n");
 	}
+#endif
 
 out:
 	if (ret < 0)
@@ -1403,7 +1449,7 @@ struct flash_table {
 	[7] = {0x1C, 0x3812, (256 * K), 256, (4 * K)},
 };
 
-void ili_fw_read_flash_info(void)
+void ili_fw_read_flash_info(bool mcu)
 {
 	int i = 0;
 	u8 buf[4] = {0};
@@ -1413,7 +1459,7 @@ void ili_fw_read_flash_info(void)
 	bool ice = atomic_read(&ilits->ice_stat);
 
 	if (!ice) {
-		if (ili_ice_mode_ctrl(ENABLE, OFF) < 0)
+		if (ili_ice_mode_ctrl(ENABLE, mcu) < 0)
 			ILI_ERR("Enable ice mode failed while reading flash info\n");
 	}
 
@@ -1470,7 +1516,7 @@ void ili_fw_read_flash_info(void)
 	ilitek_tddi_flash_protect(DISABLE);
 
 	if (!ice) {
-		if (ili_ice_mode_ctrl(DISABLE, OFF) < 0)
+		if (ili_ice_mode_ctrl(DISABLE, mcu) < 0)
 			ILI_ERR("Disable ice mode failed while reading flash info\n");
 	}
 }

@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) ILI Corporation. and/or its subsidiaries.
+ */
+
 /*
  * ILITEK Touch IC driver
  *
@@ -20,7 +25,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
-#include "ili9881x.h"
+#include "ilitek_v3.h"
 
 /*gesture info mode*/
 struct ili_demo_debug_info_id0 {
@@ -265,7 +270,7 @@ int ili_move_mp_code_flash(void)
 
 	/* Check if ic is ready switching test mode from demo mode */
 	ilits->actual_tp_mode = P5_X_FW_AP_MODE;
-	ret = ili_ic_check_busy(50, 50); /* Set busy as 0x41 */
+	ret = ili_ic_check_busy(50, 50, ON); /* Set busy as 0x41 */
 	if (ret < 0)
 		goto out;
 
@@ -303,8 +308,8 @@ int ili_move_mp_code_flash(void)
 		mdelay(10);
 	}
 
-	if (ili_reset_ctrl(TP_IC_CODE_RST) < 0)
-		ILI_ERR("IC Code reset failed during moving mp code\n");
+	if (ili_reset_ctrl(TP_IC_WHOLE_RST_WITHOUT_FLASH) < 0)
+		ILI_ERR("IC whole reset without flash failed during moving mp code\n");
 
 	ret = ili_ice_mode_ctrl(DISABLE, OFF);
 	if (ret < 0)
@@ -312,7 +317,7 @@ int ili_move_mp_code_flash(void)
 
 	/* Check if ic is already in test mode */
 	ilits->actual_tp_mode = P5_X_FW_TEST_MODE; /* set busy as 0x51 */
-	ret = ili_ic_check_busy(300, 50);
+	ret = ili_ic_check_busy(300, 50, ON);
 	if (ret < 0)
 		ILI_ERR("Check cdc timeout failed after moved mp code\n");
 
@@ -386,7 +391,7 @@ int ili_proximity_far(int mode)
 			break;
 		}
 
-		ret = ili_switch_tp_mode(P5_X_FW_GESTURE_MODE);
+		ret = ili_set_tp_data_len(ilits->gesture_mode, true, NULL);
 		if (ret < 0)
 			ILI_ERR("Switch to gesture mode failed during proximity far\n");
 		break;
@@ -422,7 +427,7 @@ void ili_set_gesture_symbol(void)
 	struct gesture_symbol *ptr_sym = &ilits->ges_sym;
 	u8 *ptr;
 
-	ptr = (u8*) ptr_sym;
+	ptr = (u8 *) ptr_sym;
 	cmd[0] = P5_X_READ_DATA_CTRL;
 	cmd[1] = 0x01;
 	cmd[2] = 0x0A;
@@ -467,16 +472,16 @@ void ili_set_gesture_symbol(void)
 
 int ili_move_gesture_code_iram(int mode)
 {
-	int i, ret = 0, timeout = 10;
+	int i, ret = 0, timeout = 100;
 	u8 cmd[2] = {0};
-	u8 cmd_write[3] = {0x01,0x0A,0x05};
+	u8 cmd_write[3] = {0x01, 0x0A, 0x05};
 
 	/*
 	 * NOTE: If functions need to be added during suspend,
 	 * they must be called before gesture cmd reaches to FW.
 	 */
 
-	ILI_INFO("Gesture code loaded by %s\n", ilits->gesture_load_code ? "driver" : "firmware" );
+	ILI_INFO("Gesture code loaded by %s\n", ilits->gesture_load_code ? "driver" : "firmware");
 
 	if (!ilits->gesture_load_code) {
 		ret = ili_set_tp_data_len(mode, true, NULL);
@@ -523,6 +528,7 @@ int ili_move_gesture_code_iram(int mode)
 			ILI_INFO("Ready to load gesture code\n");
 			break;
 		}
+		mdelay(2);
 	}
 	ili_irq_disable();
 
@@ -649,6 +655,10 @@ int ili_touch_esd_gesture_iram(void)
 	int ges_run = SPI_ESD_GESTURE_CORE146_RUN;
 	int pwd_len = 2;
 
+	if (!ilits->gesture_load_code) {
+		ges_run = I2C_ESD_GESTURE_CORE146_RUN;
+	}
+
 	if (ilits->chip->core_ver < CORE_VER_1460) {
 		if (ilits->chip->core_ver >= CORE_VER_1420)
 			ges_pwd_addr = I2C_ESD_GESTURE_PWD_ADDR;
@@ -659,7 +669,7 @@ int ili_touch_esd_gesture_iram(void)
 		pwd_len = 4;
 	}
 
-	ILI_INFO("ESD Gesture PWD Addr = 0x%X, PWD = 0x%X, GES_RUN = 0%X, core_ver = 0x%X\n",
+	ILI_INFO("ESD Gesture PWD Addr = 0x%X, PWD = 0x%X, GES_RUN = 0x%X, core_ver = 0x%X\n",
 		ges_pwd_addr, ges_pwd, ges_run, ilits->chip->core_ver);
 
 		ret = ili_ice_mode_ctrl(ENABLE, OFF);
@@ -750,6 +760,7 @@ out:
 	return ret;
 
 fail:
+	ilits->actual_tp_mode = P5_X_FW_GESTURE_MODE;
 	ili_ice_mode_ctrl(DISABLE, ON);
 	return ret;
 }
@@ -806,14 +817,23 @@ void ili_demo_debug_info_mode(u8 *buf, size_t len)
 	u8 *info_ptr;
 	u8 info_id, info_len;
 
-	ili_report_ap_mode(buf, P5_X_DEMO_MODE_PACKET_LEN);
-	info_ptr = buf + P5_X_DEMO_MODE_PACKET_LEN;
+	ili_report_ap_mode(buf, len);
+	if (ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+		info_ptr = buf + P5_X_DEMO_MODE_PACKET_LEN;
+	} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+		info_ptr = buf + P5_X_DEMO_MODE_PACKET_LEN_HIGH_RESOLUTION;
+	} else {
+		info_ptr = buf + P5_X_DEMO_MODE_PACKET_LEN;
+	}
 	info_len = info_ptr[0];
 	info_id = info_ptr[1];
 
 	ILI_INFO("info len = %d ,id = %d\n", info_len, info_id);
-
-	ilits->demo_debug_info[info_id](&info_ptr[1] , info_len);
+	if (info_id == 0) {
+		ilits->demo_debug_info[info_id](&info_ptr[1], info_len);
+	} else {
+		ILI_INFO("Not support this id %d\n", info_id);
+	}
 }
 
 static void ilitek_tddi_touch_send_debug_data(u8 *buf, int len)
@@ -856,9 +876,106 @@ out:
 	mutex_unlock(&ilits->debug_mutex);
 }
 
+static void ilitek_tddi_touch_customer_data_parsing(u8 *buf)
+{
+	int i = 0;
+	const int others = 16;
+	int index = 0;
+	struct ilitek_axis_info axis_info[MAX_TOUCH_NUM];
+	bool palmflag = false;
+	ilits->finger = 0;
+	if (ilits->rib.nCustomerType == POSITION_CUSTOMER_TYPE_ON && ilits->tp_data_format == DATA_FORMAT_DEMO) {
+		if (ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+			index = P5_X_5B_LOW_RESOLUTION_LENGTH - others - P5_X_INFO_CHECKSUM_LENGTH;
+			for (i = 0; i < MAX_TOUCH_NUM; i++) {
+				if ((buf[(4 * i) + 1 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(4 * i) + 2 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(4 * i) + 3 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF)) {
+					continue;
+				}
+				axis_info[ilits->finger].degree = buf[(5 * i) + index];
+				axis_info[ilits->finger].width_major = (((buf[(5 * i) + 1 + index]) << 8) | (buf[(5 * i) + 2 + index]));
+				axis_info[ilits->finger].width_minor = (((buf[(5 * i) + 3 + index]) << 8) | (buf[(5 * i) + 4 + index]));
+				ILI_DBG("finger = %d, degree = %d, width_major = %d, width_minor = %d\n", ilits->finger, axis_info[ilits->finger].degree, axis_info[ilits->finger].width_major, axis_info[ilits->finger].width_minor);
+				ilits->finger++;
+			}
+			palmflag = ((buf[index + P5_X_CUSTOMER_LENGTH + 2] & 0x08) >> 3);
+			ILI_DBG("palmflag = %d\n", palmflag);
+
+			for (i = 0; i < others; i++) {
+				ILI_DBG("Other Information byte[%d]:%02x\n", i, buf[index + P5_X_CUSTOMER_LENGTH + i]);
+			}
+		} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+			index = P5_X_DEMO_MODE_PACKET_LEN_HIGH_RESOLUTION - others - P5_X_INFO_CHECKSUM_LENGTH;
+			for (i = 0; i < MAX_TOUCH_NUM; i++) {
+				if ((buf[(5 * i) + 1 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(5 * i) + 2 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF) &&
+				    (buf[(5 * i) + 3 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(5 * i) + 4 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF)) {
+				continue;
+			}
+				axis_info[ilits->finger].degree = buf[(5 * i) + index];
+				axis_info[ilits->finger].width_major = (((buf[(5 * i) + 1 + index]) << 8) | (buf[(5 * i) + 2 + index]));
+				axis_info[ilits->finger].width_minor = (((buf[(5 * i) + 3 + index]) << 8) | (buf[(5 * i) + 4 + index]));
+				ILI_DBG("finger = %d, degree = %d, width_major = %d, width_minor = %d\n", ilits->finger, axis_info[ilits->finger].degree, axis_info[ilits->finger].width_major, axis_info[ilits->finger].width_minor);
+				ilits->finger++;
+			}
+			palmflag = ((buf[index + P5_X_CUSTOMER_LENGTH + 2] & 0x08) >> 3);
+			ILI_DBG("palmflag = %d\n", palmflag);
+
+			for (i = 0; i < others; i++) {
+				ILI_DBG("Other Information byte[%d]:%02x\n", i, buf[index + P5_X_CUSTOMER_LENGTH + i]);
+			}
+		}
+	} else if (ilits->rib.nCustomerType == POSITION_CUSTOMER_TYPE_ON && ilits->tp_data_format == DATA_FORMAT_DEBUG) {
+		if (ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+			index = P5_X_DEBUG_LOW_RESOLUTION_FINGER_DATA_LENGTH + (2 * ilits->xch_num * ilits->ych_num) + (ilits->stx * 2) + (ilits->srx * 2) + (2 * 2);
+			for (i = 0; i < MAX_TOUCH_NUM; i++) {
+				if ((buf[(3 * i) + 1 + P5_X_DEBUG_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(3 * i) + 2 + P5_X_DEBUG_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(3 * i) + 3 + P5_X_DEBUG_MODE_PACKET_INFO_LEN] == 0xFF)) {
+					continue;
+				}
+				axis_info[ilits->finger].degree = buf[(5 * i) + index];
+				axis_info[ilits->finger].width_major = (((buf[(5 * i) + 1 + index]) << 8) | (buf[(5 * i) + 2 + index]));
+				axis_info[ilits->finger].width_minor = (((buf[(5 * i) + 3 + index]) << 8) | (buf[(5 * i) + 4 + index]));
+				ILI_DBG("finger = %d, degree = %d, width_major = %d, width_minor = %d\n", ilits->finger, axis_info[ilits->finger].degree, axis_info[ilits->finger].width_major, axis_info[ilits->finger].width_minor);
+				ilits->finger++;
+			}
+			palmflag = ((buf[index + P5_X_CUSTOMER_LENGTH + 2] & 0x08) >> 3);
+			ILI_DBG("palmflag = %d\n", palmflag);
+
+			for (i = 0; i < others; i++) {
+				ILI_DBG("Other Information byte[%d]:%02x\n", i, buf[index + P5_X_CUSTOMER_LENGTH + i]);
+			}
+		} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+			index = P5_X_DEBUG_HIGH_RESOLUTION_FINGER_DATA_LENGTH + (2 * ilits->xch_num * ilits->ych_num) + (ilits->stx * 2) + (ilits->srx * 2) + (2 * 2);
+			for (i = 0; i < MAX_TOUCH_NUM; i++) {
+				if ((buf[(4 * i) + 1 + P5_X_DEBUG_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(4 * i) + 2 + P5_X_DEBUG_MODE_PACKET_INFO_LEN] == 0xFF) &&
+				    (buf[(4 * i) + 3 + P5_X_DEBUG_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(4 * i) + 4 + P5_X_DEBUG_MODE_PACKET_INFO_LEN] == 0xFF)) {
+				continue;
+			}
+				axis_info[ilits->finger].degree = buf[(5 * i) + index];
+				axis_info[ilits->finger].width_major = (((buf[(5 * i) + 1 + index]) << 8) | (buf[(5 * i) + 2 + index]));
+				axis_info[ilits->finger].width_minor = (((buf[(5 * i) + 3 + index]) << 8) | (buf[(5 * i) + 4 + index]));
+				ILI_DBG("finger = %d, degree = %d, width_major = %d, width_minor = %d\n", ilits->finger, axis_info[ilits->finger].degree, axis_info[ilits->finger].width_major, axis_info[ilits->finger].width_minor);
+				ilits->finger++;
+			}
+			palmflag = ((buf[index + P5_X_CUSTOMER_LENGTH + 2] & 0x08) >> 3);
+			ILI_DBG("palmflag = %d\n", palmflag);
+
+			for (i = 0; i < others; i++) {
+				ILI_DBG("Other Information byte[%d]:%02x\n", i, buf[index + P5_X_CUSTOMER_LENGTH + i]);
+			}
+		}
+	}
+
+}
+
+#define SCREEN_VIRTUAL_WIDTH 1919
+
 void ili_touch_press(u16 x, u16 y, u16 pressure, u16 id)
 {
 	ILI_DBG("Touch Press: id = %d, x = %d, y = %d, p = %d\n", id, x, y, pressure);
+
+	if (ilits->swap_x2y) {
+		ILITEK_SWAP(x, y);
+		x = SCREEN_VIRTUAL_WIDTH - x;
+	}
 
 	if (MT_B_TYPE) {
 		input_mt_slot(ilits->input, id);
@@ -922,30 +1039,60 @@ void ili_report_ap_mode(u8 *buf, int len)
 	ilits->finger = 0;
 
 	for (i = 0; i < MAX_TOUCH_NUM; i++) {
-		if ((buf[(4 * i) + 1] == 0xFF) && (buf[(4 * i) + 2] == 0xFF)
-			&& (buf[(4 * i) + 3] == 0xFF)) {
-			if (MT_B_TYPE)
-				ilits->curt_touch[i] = 0;
-			continue;
-		}
 
-		xop = (((buf[(4 * i) + 1] & 0xF0) << 4) | (buf[(4 * i) + 2]));
-		yop = (((buf[(4 * i) + 1] & 0x0F) << 8) | (buf[(4 * i) + 3]));
+		if (ilits->rib.nCustomerType == POSITION_CUSTOMER_TYPE_OFF && ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+			if ((buf[(4 * i) + 1] == 0xFF) && (buf[(4 * i) + 2] == 0xFF) && (buf[(4 * i) + 3] == 0xFF)) {
+				if (MT_B_TYPE)
+					ilits->curt_touch[i] = 0;
+				continue;
+			}
+			xop = (((buf[(4 * i) + 1] & 0xF0) << 4) | (buf[(4 * i) + 2]));
+			yop = (((buf[(4 * i) + 1] & 0x0F) << 8) | (buf[(4 * i) + 3]));
+		} else if (ilits->rib.nCustomerType != POSITION_CUSTOMER_TYPE_OFF && ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+			if ((buf[(4 * i) + 1 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(4 * i) + 2 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(4 * i) + 3 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF)) {
+				if (MT_B_TYPE)
+					ilits->curt_touch[i] = 0;
+				continue;
+			}
+			xop = (((buf[(4 * i) + 1 + P5_X_DEMO_MODE_PACKET_INFO_LEN] & 0xF0) << 4) | (buf[(4 * i) + 2 + P5_X_DEMO_MODE_PACKET_INFO_LEN]));
+			yop = (((buf[(4 * i) + 1 + P5_X_DEMO_MODE_PACKET_INFO_LEN] & 0x0F) << 8) | (buf[(4 * i) + 3 + P5_X_DEMO_MODE_PACKET_INFO_LEN]));
+		} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+			if ((buf[(5 * i) + 1 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(5 * i) + 2 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF) &&
+			    (buf[(5 * i) + 3 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF) && (buf[(5 * i) + 4 + P5_X_DEMO_MODE_PACKET_INFO_LEN] == 0xFF)) {
+				if (MT_B_TYPE)
+					ilits->curt_touch[i] = 0;
+				continue;
+			}
+			xop = ((buf[(5 * i) + 1 + P5_X_DEMO_MODE_PACKET_INFO_LEN] << 8) | (buf[(5 * i) + 2 + P5_X_DEMO_MODE_PACKET_INFO_LEN]));
+			yop = ((buf[(5 * i) + 3 + P5_X_DEMO_MODE_PACKET_INFO_LEN] << 8) | (buf[(5 * i) + 4 + P5_X_DEMO_MODE_PACKET_INFO_LEN]));
+		}
 
 		if (ilits->trans_xy) {
 			touch_info[ilits->finger].x = xop;
 			touch_info[ilits->finger].y = yop;
 		} else {
-			touch_info[ilits->finger].x = xop * ilits->panel_wid / TPD_WIDTH;
-			touch_info[ilits->finger].y = yop * ilits->panel_hei / TPD_HEIGHT;
+			if (ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+				touch_info[ilits->finger].x = xop * ilits->panel_wid / TPD_WIDTH;
+				touch_info[ilits->finger].y = yop * ilits->panel_hei / TPD_HEIGHT;
+			} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+				touch_info[ilits->finger].x = xop * ilits->panel_wid / ilits->max_x;
+				touch_info[ilits->finger].y = yop * ilits->panel_hei / ilits->max_y;
+			}
 		}
 
 		touch_info[ilits->finger].id = i;
 
-		if (MT_PRESSURE)
-			touch_info[ilits->finger].pressure = buf[(4 * i) + 4];
-		else
+		if (MT_PRESSURE) {
+			if (ilits->rib.nCustomerType == POSITION_CUSTOMER_TYPE_OFF && ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+				touch_info[ilits->finger].pressure = buf[(4 * i) + 4];
+			} else if (ilits->rib.nCustomerType != POSITION_CUSTOMER_TYPE_OFF && ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+				touch_info[ilits->finger].pressure = buf[(4 * i) + 4 + P5_X_DEMO_MODE_PACKET_INFO_LEN];
+			} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+				touch_info[ilits->finger].pressure = buf[(5 * i) + 5 + P5_X_DEMO_MODE_PACKET_INFO_LEN];
+			}
+		} else {
 			touch_info[ilits->finger].pressure = 1;
+		}
 
 		ILI_DBG("original x = %d, y = %d\n", xop, yop);
 		ilits->finger++;
@@ -953,6 +1100,9 @@ void ili_report_ap_mode(u8 *buf, int len)
 			ilits->curt_touch[i] = 1;
 	}
 
+#ifdef ROI
+	ili_read_knuckle_roi_data();
+#endif
 	ILI_DBG("figner number = %d, LastTouch = %d\n", ilits->finger, ilits->last_touch);
 
 	if (ilits->finger) {
@@ -990,6 +1140,7 @@ void ili_report_ap_mode(u8 *buf, int len)
 			ilits->last_touch = 0;
 		}
 	}
+	ilitek_tddi_touch_customer_data_parsing(buf);
 	ilitek_tddi_touch_send_debug_data(buf, len);
 }
 
@@ -1004,22 +1155,35 @@ void ili_debug_mode_report_point(u8 *buf, int len)
 	ilits->finger = 0;
 
 	for (i = 0; i < MAX_TOUCH_NUM; i++) {
-		if ((buf[(3 * i)] == 0xFF) && (buf[(3 * i) + 1] == 0xFF)
-			&& (buf[(3 * i) + 2] == 0xFF)) {
-			if (MT_B_TYPE)
-				ilits->curt_touch[i] = 0;
-			continue;
+		if (ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+			if ((buf[(3 * i)] == 0xFF) && (buf[(3 * i) + 1] == 0xFF) && (buf[(3 * i) + 2] == 0xFF)) {
+				if (MT_B_TYPE)
+					ilits->curt_touch[i] = 0;
+				continue;
+			}
+			xop = (((buf[(3 * i)] & 0xF0) << 4) | (buf[(3 * i) + 1]));
+			yop = (((buf[(3 * i)] & 0x0F) << 8) | (buf[(3 * i) + 2]));
+		} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+			if ((buf[(4 * i)] == 0xFF) && (buf[(4 * i) + 1] == 0xFF) && (buf[(4 * i) + 2] == 0xFF) && (buf[(4 * i) + 3] == 0xFF)) {
+				if (MT_B_TYPE)
+					ilits->curt_touch[i] = 0;
+				continue;
+			}
+			xop = ((buf[(4 * i) + 0] << 8) | (buf[(4 * i) + 1]));
+			yop = ((buf[(4 * i) + 2] << 8) | (buf[(4 * i) + 3]));
 		}
-
-		xop = (((buf[(3 * i)] & 0xF0) << 4) | (buf[(3 * i) + 1]));
-		yop = (((buf[(3 * i)] & 0x0F) << 8) | (buf[(3 * i) + 2]));
 
 		if (ilits->trans_xy) {
 			touch_info[ilits->finger].x = xop;
 			touch_info[ilits->finger].y = yop;
 		} else {
-			touch_info[ilits->finger].x = xop * ilits->panel_wid / TPD_WIDTH;
-			touch_info[ilits->finger].y = yop * ilits->panel_hei / TPD_HEIGHT;
+			if (ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+				touch_info[ilits->finger].x = xop * ilits->panel_wid / TPD_WIDTH;
+				touch_info[ilits->finger].y = yop * ilits->panel_hei / TPD_HEIGHT;
+			} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+				touch_info[ilits->finger].x = xop * ilits->panel_wid / ilits->max_x;
+				touch_info[ilits->finger].y = yop * ilits->panel_hei / ilits->max_y;
+			}
 		}
 
 		touch_info[ilits->finger].id = i;
@@ -1086,6 +1250,8 @@ void ili_report_debug_mode(u8 *buf, int len)
 {
 	ili_debug_mode_report_point(buf + 5, len);
 
+	ilitek_tddi_touch_customer_data_parsing(buf);
+
 	ilitek_tddi_touch_send_debug_data(buf, len);
 }
 
@@ -1096,44 +1262,95 @@ void ili_report_debug_lite_mode(u8 *buf, int len)
 	ilitek_tddi_touch_send_debug_data(buf, len);
 }
 
+#if (PROXIMITY_BY_FW_MODE == PROXIMITY_SUSPEND_RESUME)
+void ili_report_proximity_mode(u8 *buf, int len)
+{
+	struct input_dev *input = ilits->input;
+	ilits->proxmity_face = 0;
+
+	if (!ilits->prox_face_mode) {
+		ILI_ERR("proximity face mode Error\n");
+		return;
+	}
+
+	ili_irq_disable();
+
+	ilits->proxmity_face = buf[1];
+	ILI_DBG("TP mode (0x%x)\n", ilits->actual_tp_mode);
+	ILI_DBG("proximity %s, cmd : %X\n", ilits->proxmity_face ? "Near" : "Far", buf[1]);
+	ILI_DBG("power_status %s\n", ilits->power_status ? "true" : "false");
+	if ((ilits->actual_tp_mode == P5_X_FW_AP_MODE) && (ilits->proxmity_face == true) && (ilits->power_status == true)) {
+		input_report_key(input, KEY_GESTURE_POWER, 1);
+		input_sync(input);
+		input_report_key(input, KEY_GESTURE_POWER, 0);
+		input_sync(input);
+	} else if ((ilits->actual_tp_mode == P5_X_FW_GESTURE_MODE) && (ilits->proxmity_face == false) && (ilits->power_status == false)) {
+		input_report_key(input, KEY_GESTURE_POWER, 1);
+		input_sync(input);
+		input_report_key(input, KEY_GESTURE_POWER, 0);
+		input_sync(input);
+	}
+	ili_irq_enable();
+}
+#endif
+
 void ili_report_gesture_mode(u8 *buf, int len)
 {
-	int i, lu_x = 0, lu_y = 0, rd_x = 0, rd_y = 0, score = 0;
-	u8 ges[P5_X_GESTURE_INFO_LENGTH] = {0};
+	int lu_x = 0, lu_y = 0, rd_x = 0, rd_y = 0, score = 0;
 	struct gesture_coordinate *gc = ilits->gcoord;
-	//struct input_dev *input = ilits->input;
+	struct input_dev *input = ilits->input;
 	bool transfer = ilits->trans_xy;
+	u8 ges[P5_X_GESTURE_INFO_LENGTH_HIGH_RESOLUTION] = {0};
 
-	for (i = 0; i < len; i++)
-		ges[i] = buf[i];
+	if (ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+		ipio_memcpy(ges, buf, len, P5_X_GESTURE_INFO_LENGTH);
+	} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+		ipio_memcpy(ges, buf, len, P5_X_GESTURE_INFO_LENGTH_HIGH_RESOLUTION);
+	}
 
 	memset(gc, 0x0, sizeof(struct gesture_coordinate));
 
 	gc->code = ges[1];
-	score = ges[36];
-	ILI_INFO("gesture code = 0x%x, score = %d\n", gc->code, score);
 
-	/* Parsing gesture coordinate */
-	gc->pos_start.x = ((ges[4] & 0xF0) << 4) | ges[5];
-	gc->pos_start.y = ((ges[4] & 0x0F) << 8) | ges[6];
-	gc->pos_end.x   = ((ges[7] & 0xF0) << 4) | ges[8];
-	gc->pos_end.y   = ((ges[7] & 0x0F) << 8) | ges[9];
-	gc->pos_1st.x   = ((ges[16] & 0xF0) << 4) | ges[17];
-	gc->pos_1st.y   = ((ges[16] & 0x0F) << 8) | ges[18];
-	gc->pos_2nd.x   = ((ges[19] & 0xF0) << 4) | ges[20];
-	gc->pos_2nd.y   = ((ges[19] & 0x0F) << 8) | ges[21];
-	gc->pos_3rd.x   = ((ges[22] & 0xF0) << 4) | ges[23];
-	gc->pos_3rd.y   = ((ges[22] & 0x0F) << 8) | ges[24];
-	gc->pos_4th.x   = ((ges[25] & 0xF0) << 4) | ges[26];
-	gc->pos_4th.y   = ((ges[25] & 0x0F) << 8) | ges[27];
+	/* Parsing gesture coordinate & Score*/
+	if (ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+		score = ges[36];
+		gc->pos_start.x = ((ges[4] & 0xF0) << 4) | ges[5];
+		gc->pos_start.y = ((ges[4] & 0x0F) << 8) | ges[6];
+		gc->pos_end.x   = ((ges[7] & 0xF0) << 4) | ges[8];
+		gc->pos_end.y   = ((ges[7] & 0x0F) << 8) | ges[9];
+		gc->pos_1st.x   = ((ges[16] & 0xF0) << 4) | ges[17];
+		gc->pos_1st.y   = ((ges[16] & 0x0F) << 8) | ges[18];
+		gc->pos_2nd.x   = ((ges[19] & 0xF0) << 4) | ges[20];
+		gc->pos_2nd.y   = ((ges[19] & 0x0F) << 8) | ges[21];
+		gc->pos_3rd.x   = ((ges[22] & 0xF0) << 4) | ges[23];
+		gc->pos_3rd.y   = ((ges[22] & 0x0F) << 8) | ges[24];
+		gc->pos_4th.x   = ((ges[25] & 0xF0) << 4) | ges[26];
+		gc->pos_4th.y   = ((ges[25] & 0x0F) << 8) | ges[27];
+	} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+		score = ges[46];
+		gc->pos_start.x = (ges[4] << 8) | ges[5];
+		gc->pos_start.y = (ges[6] << 8) | ges[7];
+		gc->pos_end.x   = (ges[8] << 8) | ges[9];
+		gc->pos_end.y   = (ges[10] << 8) | ges[11];
+		gc->pos_1st.x   = (ges[20] << 8) | ges[21];
+		gc->pos_1st.y   = (ges[22] << 8) | ges[23];
+		gc->pos_2nd.x   = (ges[24] << 4) | ges[25];
+		gc->pos_2nd.y   = (ges[26] << 8) | ges[27];
+		gc->pos_3rd.x   = (ges[28] << 8) | ges[29];
+		gc->pos_3rd.y   = (ges[30] << 8) | ges[31];
+		gc->pos_4th.x   = (ges[32] << 8) | ges[33];
+		gc->pos_4th.y   = (ges[34] << 8) | ges[35];
+	}
+	ILI_INFO("gesture code = 0x%x, score = %d\n", gc->code, score);
 
 	switch (gc->code) {
 	case GESTURE_DOUBLECLICK:
 		ILI_INFO("Double Click key event\n");
-		//input_report_key(input, KEY_GESTURE_POWER, 1);
-		//input_sync(input);
-		//input_report_key(input, KEY_GESTURE_POWER, 0);
-		//input_sync(input);
+		input_report_key(input, KEY_GESTURE_POWER, 1);
+		input_sync(input);
+		input_report_key(input, KEY_GESTURE_POWER, 0);
+		input_sync(input);
 		gc->type  = GESTURE_DOUBLECLICK;
 		gc->clockwise = 1;
 		gc->pos_end.x = gc->pos_start.x;
@@ -1157,12 +1374,19 @@ void ili_report_gesture_mode(u8 *buf, int len)
 		break;
 	case GESTURE_O:
 		gc->type  = GESTURE_O;
-		gc->clockwise = (ges[34] > 1) ? 0 : ges[34];
-
-		lu_x = (((ges[28] & 0xF0) << 4) | (ges[29]));
-		lu_y = (((ges[28] & 0x0F) << 8) | (ges[30]));
-		rd_x = (((ges[31] & 0xF0) << 4) | (ges[32]));
-		rd_y = (((ges[31] & 0x0F) << 8) | (ges[33]));
+		if (ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+			gc->clockwise = (ges[34] > 1) ? 0 : ges[34];
+			lu_x = (((ges[28] & 0xF0) << 4) | (ges[29]));
+			lu_y = (((ges[28] & 0x0F) << 8) | (ges[30]));
+			rd_x = (((ges[31] & 0xF0) << 4) | (ges[32]));
+			rd_y = (((ges[31] & 0x0F) << 8) | (ges[33]));
+		} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+			gc->clockwise = (ges[44] > 1) ? 0 : ges[44];
+			lu_x = ((ges[36] << 8) | (ges[37]));
+			lu_y = ((ges[38] << 8) | (ges[39]));
+			rd_x = ((ges[40] << 8) | (ges[41]));
+			rd_y = ((ges[42] << 8) | (ges[43]));
+		}
 
 		gc->pos_1st.x = ((rd_x + lu_x) / 2);
 		gc->pos_1st.y = lu_y;
@@ -1204,10 +1428,17 @@ void ili_report_gesture_mode(u8 *buf, int len)
 	case GESTURE_TWOLINE_DOWN:
 		gc->type  = GESTURE_TWOLINE_DOWN;
 		gc->clockwise = 1;
-		gc->pos_1st.x  = (((ges[10] & 0xF0) << 4) | (ges[11]));
-		gc->pos_1st.y  = (((ges[10] & 0x0F) << 8) | (ges[12]));
-		gc->pos_2nd.x  = (((ges[13] & 0xF0) << 4) | (ges[14]));
-		gc->pos_2nd.y  = (((ges[13] & 0x0F) << 8) | (ges[15]));
+		if (ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+			gc->pos_1st.x  = (((ges[10] & 0xF0) << 4) | (ges[11]));
+			gc->pos_1st.y  = (((ges[10] & 0x0F) << 8) | (ges[12]));
+			gc->pos_2nd.x  = (((ges[13] & 0xF0) << 4) | (ges[14]));
+			gc->pos_2nd.y  = (((ges[13] & 0x0F) << 8) | (ges[15]));
+		} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+			gc->pos_1st.x  = ((ges[12] << 8) | (ges[13]));
+			gc->pos_1st.y  = ((ges[14] << 8) | (ges[15]));
+			gc->pos_2nd.x  = ((ges[16] << 8) | (ges[17]));
+			gc->pos_2nd.y  = ((ges[18] << 8) | (ges[19]));
+		}
 		break;
 	default:
 		ILI_ERR("Unknown gesture code\n");
@@ -1215,18 +1446,34 @@ void ili_report_gesture_mode(u8 *buf, int len)
 	}
 
 	if (!transfer) {
-		gc->pos_start.x	= gc->pos_start.x * ilits->panel_wid / TPD_WIDTH;
-		gc->pos_start.y = gc->pos_start.y * ilits->panel_hei / TPD_HEIGHT;
-		gc->pos_end.x   = gc->pos_end.x * ilits->panel_wid / TPD_WIDTH;
-		gc->pos_end.y   = gc->pos_end.y * ilits->panel_hei / TPD_HEIGHT;
-		gc->pos_1st.x   = gc->pos_1st.x * ilits->panel_wid / TPD_WIDTH;
-		gc->pos_1st.y   = gc->pos_1st.y * ilits->panel_hei / TPD_HEIGHT;
-		gc->pos_2nd.x   = gc->pos_2nd.x * ilits->panel_wid / TPD_WIDTH;
-		gc->pos_2nd.y   = gc->pos_2nd.y * ilits->panel_hei / TPD_HEIGHT;
-		gc->pos_3rd.x   = gc->pos_3rd.x * ilits->panel_wid / TPD_WIDTH;
-		gc->pos_3rd.y   = gc->pos_3rd.y * ilits->panel_hei / TPD_HEIGHT;
-		gc->pos_4th.x   = gc->pos_4th.x * ilits->panel_wid / TPD_WIDTH;
-		gc->pos_4th.y   = gc->pos_4th.y * ilits->panel_hei / TPD_HEIGHT;
+		if (ilits->rib.nReportResolutionMode == POSITION_LOW_RESOLUTION) {
+			gc->pos_start.x	= gc->pos_start.x * ilits->panel_wid / TPD_WIDTH;
+			gc->pos_start.y = gc->pos_start.y * ilits->panel_hei / TPD_HEIGHT;
+			gc->pos_end.x   = gc->pos_end.x * ilits->panel_wid / TPD_WIDTH;
+			gc->pos_end.y   = gc->pos_end.y * ilits->panel_hei / TPD_HEIGHT;
+			gc->pos_1st.x   = gc->pos_1st.x * ilits->panel_wid / TPD_WIDTH;
+			gc->pos_1st.y   = gc->pos_1st.y * ilits->panel_hei / TPD_HEIGHT;
+			gc->pos_2nd.x   = gc->pos_2nd.x * ilits->panel_wid / TPD_WIDTH;
+			gc->pos_2nd.y   = gc->pos_2nd.y * ilits->panel_hei / TPD_HEIGHT;
+			gc->pos_3rd.x   = gc->pos_3rd.x * ilits->panel_wid / TPD_WIDTH;
+			gc->pos_3rd.y   = gc->pos_3rd.y * ilits->panel_hei / TPD_HEIGHT;
+			gc->pos_4th.x   = gc->pos_4th.x * ilits->panel_wid / TPD_WIDTH;
+			gc->pos_4th.y   = gc->pos_4th.y * ilits->panel_hei / TPD_HEIGHT;
+		} else if (ilits->rib.nReportResolutionMode == POSITION_HIGH_RESOLUTION) {
+			gc->pos_start.x	= gc->pos_start.x * ilits->panel_wid / ilits->max_x;
+			gc->pos_start.y = gc->pos_start.y * ilits->panel_hei / ilits->max_y;
+			gc->pos_end.x   = gc->pos_end.x * ilits->panel_wid / ilits->max_x;
+			gc->pos_end.y   = gc->pos_end.y * ilits->panel_hei / ilits->max_y;
+			gc->pos_1st.x   = gc->pos_1st.x * ilits->panel_wid / ilits->max_x;
+			gc->pos_1st.y   = gc->pos_1st.y * ilits->panel_hei / ilits->max_y;
+			gc->pos_2nd.x   = gc->pos_2nd.x * ilits->panel_wid / ilits->max_x;
+			gc->pos_2nd.y   = gc->pos_2nd.y * ilits->panel_hei / ilits->max_y;
+			gc->pos_3rd.x   = gc->pos_3rd.x * ilits->panel_wid / ilits->max_x;
+			gc->pos_3rd.y   = gc->pos_3rd.y * ilits->panel_hei / ilits->max_y;
+			gc->pos_4th.x   = gc->pos_4th.x * ilits->panel_wid / ilits->max_x;
+			gc->pos_4th.y   = gc->pos_4th.y * ilits->panel_hei / ilits->max_y;
+		}
+
 	}
 
 	ILI_INFO("Transfer = %d, Type = %d, clockwise = %d\n", transfer, gc->type, gc->clockwise);
@@ -1299,3 +1546,52 @@ out:
 	ipio_kfree((void **)&total_buf);
 	return;
 }
+
+#ifdef ROI
+int ili_read_knuckle_roi_data(void)
+{
+	int i = 0;
+	int ret = 0;
+	struct ts_kit_device_data *ts_dev_data = ilits->ts_dev_data;
+
+	ILI_DBG("roi_switch = %d, roi_support =%d\n",
+		ts_dev_data->ts_platform_data->feature_info.roi_info.roi_switch,
+		ts_dev_data->ts_platform_data->feature_info.roi_info.roi_supported);
+
+	ILI_INFO("last_fingers = %d, cur_fingers =%d\n",
+		ilits->last_touch,
+		ilits->finger);
+
+	if (ts_dev_data->ts_platform_data->feature_info.roi_info.roi_switch && ts_dev_data->ts_platform_data->feature_info.roi_info.roi_supported) {
+		if (ilits->last_touch != ilits->finger && ilits->finger <= ILITEK_KNUCKLE_ROI_FINGERS) {
+			ret = ili_config_knuckle_roi_ctrl(CMD_ROI_DATA);
+			if (ret) {
+				ILI_ERR("write data failed, ret = %d\n", ret);
+				return ret;
+			}
+			mdelay(1);
+			ret = ilits->wrapper(NULL, 0, ilits->knuckle_roi_data, ROI_DATA_READ_LENGTH, OFF, OFF);
+			if (ret) {
+				ILI_ERR("read data failed, ret = %d\n", ret);
+				return ret;
+			}
+
+			ILI_DBG("index = %d, fixed = %d, peak_row = %d, peak_colum = %d\n",
+				ilits->knuckle_roi_data[0],
+				ilits->knuckle_roi_data[1],
+				ilits->knuckle_roi_data[2],
+				ilits->knuckle_roi_data[3]);
+			if (debug_en) {
+				printk("=================== roi data in bytes ===================\n");
+				for (i = 4; i < ROI_DATA_READ_LENGTH; i++) {
+				printk(KERN_CONT "%3d ", ilits->knuckle_roi_data[i]);
+					if ((i - 3) % 14 == 0) { /* 14 * 14  rawdata bytes */
+						printk("\n");
+					}
+				}
+			}
+		}
+	}
+	return 0;
+}
+#endif
