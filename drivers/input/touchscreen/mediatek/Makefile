@@ -21,3 +21,5 @@ obj-$(CONFIG_TOUCHSCREEN_MTK_NT36xxx)	+=  NT36xxx/
 obj-$(CONFIG_TOUCHSCREEN_FTS)	+=  $(subst ",,$(CONFIG_TOUCHSCREEN_FTS_DIRECTORY))/
 obj-$(CONFIG_TOUCHSCREEN_MTK_ILITEK_V3)	+=  ILITEK_V3/
 obj-$(CONFIG_TOUCHSCREEN_HIMAX_CHIPSET)	+=  hxchipset/
+# Sitronix ST7123 last: it moves the I2C client to 0x55 and pulses the reset line while probing
+obj-$(CONFIG_TOUCHSCREEN_MTK_SITRONIX_ST7123)	+=  sitronix_st7123/

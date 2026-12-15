@@ -130,4 +130,13 @@ config TOUCHSCREEN_HIMAX_CHIPSET
 
 source "drivers/input/touchscreen/mediatek/hxchipset/Kconfig"
 
+config TOUCHSCREEN_MTK_SITRONIX_ST7123
+	bool "Sitronix ST7123 TDDI for Mediatek package"
+	default n
+	help
+	  Minimal TPD driver for the Sitronix ST7123 (I2C 0x55, chip id 0x85) of
+	  some UJC201 panels, written for LibreHU from the protocol published by
+	  Espressif (espp st7123touch, MIT) and the stock kernel. Touch
+	  reporting only: no firmware update, tests or gestures. Linked last.
+
 endif

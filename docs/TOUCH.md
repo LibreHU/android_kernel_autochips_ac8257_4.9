@@ -146,5 +146,12 @@ L'IRQ du tactile n'est pas une source de reveil. `mtk_tpd.sleep_on_blank=1` (lig
   | Reset (stock) | broche reset TPD a 0, 20 ms, a 1, 20 ms, puis INT en interruption (Espressif dit de ne pas toucher TP_RST : propre a sa carte) |
   | Rapport | protocole B (`ABS_MT_SLOT`, `ABS_MT_POSITION_X/Y`, `ABS_MT_TOUCH_MAJOR` = 1, `ABS_MT_PRESSURE` = 255) |
 
-  Un pilote TPD minimal fait environ 300 lignes ; sans unite ST7123 connue, il ne serait teste qu'a la compilation.
+  Pilote LibreHU (ecrit depuis ce protocole, rien de copie) : `drivers/input/touchscreen/mediatek/sitronix_st7123`
+  (`CONFIG_TOUCHSCREEN_MTK_SITRONIX_ST7123`), lie en dernier : il n'est essaye que si aucun autre pilote n'a trouve sa
+  dalle, donc il ne change rien sur une unite Goodix. Toucher seulement (protocole B, jusqu'a 10 doigts, somme de
+  controle si la puce l'annonce, reset demande par la puce, veille par le bit 1 du registre `0x0002`). Coordonnees
+  mises a l'echelle de la resolution de la puce (registre `0x0005`) vers celle de l'ecran ; dalle montee autrement :
+  `st7123_tpd.swap_xy=1`, `st7123_tpd.invert_x=1`, `st7123_tpd.invert_y=1` (ligne de commande, ou
+  `/sys/module/st7123_tpd/parameters/` a chaud). Sans unite ST7123 connue : teste a la compilation seulement ; le
+  journal du noyau dit `st7123 ... Sitronix ST7123 ready` quand la puce est trouvee.
 - Calibration : rien a ajouter ; `pointercal*.xml` du stock ne concerne que les Goodix GT9xx (voir plus haut).

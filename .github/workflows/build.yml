@@ -45,7 +45,8 @@ permissions:
 jobs:
   build:
     # Manual runs too: only stable-4.9.337 is built (a run started from another branch with this file is skipped)
-    if: github.ref_name == 'stable-4.9.337'
+    # test/st7123-tpd: test branch of the Sitronix ST7123 driver, built on manual runs, never released
+    if: github.ref_name == 'stable-4.9.337' || github.ref_name == 'test/st7123-tpd'
     # ubuntu-22.04: last runner image with a python2 package (the AutoChips DTS generator needs it)
     runs-on: ubuntu-22.04
     timeout-minutes: 120
@@ -138,7 +139,7 @@ jobs:
 
       - name: Release of the branch (latest-<branch>)
         # Pushes, and manual runs with the default command line (a custom one stays an artifact)
-        if: github.event_name == 'push' || github.event.inputs.cmdline_append == 'init=/init log_buf_len=8M'
+        if: github.ref_name == 'stable-4.9.337' && (github.event_name == 'push' || github.event.inputs.cmdline_append == 'init=/init log_buf_len=8M')
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.ref_name }}
