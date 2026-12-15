@@ -41,6 +41,10 @@ typedef enum {
 	FORMAT_HD_30,
 	FORMAT_FHD_25,
 	FORMAT_FHD_30,
+	FORMAT_TVI_HD_25,	/* TP9951 (Jancar) */
+	FORMAT_TVI_HD_30,
+	FORMAT_TVI_FHD_25,
+	FORMAT_TVI_FHD_30,
 	FORMAT_MAX
 } VIDEO_FORMAT;
 
@@ -52,6 +56,7 @@ typedef enum {
 } SENSOR_FORMAT;
 
 #define SENSOR_ID				0x2850
+#define SENSOR_ID_9951				0x2860	/* chip id read from a TP9951 */
 #define SENSOR_ID_ERROR				0xFFFFFFFF
 
 #define TP2850_IMAGE_SENSOR_HD30_WIDTH 			1280
@@ -95,6 +100,9 @@ extern int iWriteRegI2CTiming(
 	u16 i2cId,
 	u16 timing);
 
+
+/* TP9951_yuv_sensor.c: init of a TP9951 found at I2C address i2c_id (8-bit write id) */
+void TP9951_sensor_init(unsigned char format, unsigned short i2c_id);
 
 #endif
 

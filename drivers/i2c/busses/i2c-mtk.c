@@ -1670,8 +1670,9 @@ static int mt_i2c_parse_dt(struct device_node *np, struct mt_i2c *i2c)
 	i2c->speed_hz = I2C_DEFAUT_SPEED;
 	of_property_read_u32(np, "clock-frequency", &i2c->speed_hz);
 	of_property_read_u32(np, "clock-div", &i2c->clk_src_div);
-	of_property_read_u32(np, "scl-gpio-id", &i2c->scl_gpio_id);
-	of_property_read_u32(np, "sda-gpio-id", &i2c->sda_gpio_id);
+	i2c->gpio_ids_valid =
+		!of_property_read_u32(np, "scl-gpio-id", &i2c->scl_gpio_id) &&
+		!of_property_read_u32(np, "sda-gpio-id", &i2c->sda_gpio_id);
 	of_property_read_u32(np, "gpio_start", &i2c->gpio_start);
 	of_property_read_u32(np, "mem_len", &i2c->mem_len);
 	of_property_read_u32(np, "eh_cfg", &i2c->offset_eh_cfg);
@@ -1776,6 +1777,8 @@ static int mt_i2c_probe(struct platform_device *pdev)
 	if (i2c == NULL)
 		return -ENOMEM;
 
+	i2c->scl_mode = -1;
+	i2c->sda_mode = -1;
 	ret = mt_i2c_parse_dt(pdev->dev.of_node, i2c);
 	if (ret)
 		return -EINVAL;
@@ -1940,6 +1943,46 @@ static int mt_i2c_remove(struct platform_device *pdev)
 MODULE_DEVICE_TABLE(of, mt_i2c_match);
 
 #ifdef CONFIG_PM_SLEEP
+/*
+ * Jancar (autochips-gpl-jancar, i2c-mtk.c): during suspend the SCL / SDA pins are put in GPIO mode,
+ * so that the bus does not feed the devices whose power is cut (see mtk_spm_suspend.c and the
+ * standby GPIOs of mtk_sleep.c), and put back in I2C mode on resume.
+ * LibreHU changes: the pin modes are saved and restored (Jancar always restores mode 1); pins are
+ * switched only when the suspend succeeds (a failed suspend_noirq gets no resume_noirq, so Jancar
+ * left the bus in GPIO mode after an aborted suspend); buses without "scl-gpio-id" / "sda-gpio-id"
+ * are left alone (Jancar would switch GPIO 0); no register dump in the log at every suspend.
+ */
+#define I2C_PIN_GPIO_MODE	0
+
+static void mt_i2c_pins_to_gpio(struct mt_i2c *i2c)
+{
+	i2c->scl_mode = -1;
+	i2c->sda_mode = -1;
+	if (!i2c->gpio_ids_valid)
+		return;
+	i2c->scl_mode = gpio_get_mode(i2c->scl_gpio_id);
+	i2c->sda_mode = gpio_get_mode(i2c->sda_gpio_id);
+	if (i2c->scl_mode < 0 || i2c->sda_mode < 0) {
+		i2c->scl_mode = -1;
+		i2c->sda_mode = -1;
+		return;
+	}
+	gpio_set_mode(i2c->scl_gpio_id, I2C_PIN_GPIO_MODE);
+	gpio_set_mode(i2c->sda_gpio_id, I2C_PIN_GPIO_MODE);
+	dev_dbg(i2c->dev, "pins %d/%d to GPIO (modes %d/%d)\n", i2c->scl_gpio_id,
+		i2c->sda_gpio_id, i2c->scl_mode, i2c->sda_mode);
+}
+
+static void mt_i2c_pins_restore(struct mt_i2c *i2c)
+{
+	if (i2c->scl_mode >= 0)
+		gpio_set_mode(i2c->scl_gpio_id, i2c->scl_mode);
+	if (i2c->sda_mode >= 0)
+		gpio_set_mode(i2c->sda_gpio_id, i2c->sda_mode);
+	i2c->scl_mode = -1;
+	i2c->sda_mode = -1;
+}
+
 static int mt_i2c_suspend_noirq(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
@@ -1953,6 +1996,8 @@ static int mt_i2c_suspend_noirq(struct device *dev)
 	} else
 		i2c->suspended = true;
 	spin_unlock(&i2c->cg_lock);
+	if (!ret)
+		mt_i2c_pins_to_gpio(i2c);
 
 	return ret;
 }
@@ -1981,6 +2026,7 @@ static int mt_i2c_resume_noirq(struct device *dev)
 
 		mt_i2c_clock_disable(i2c);
 	}
+	mt_i2c_pins_restore(i2c);
 	mt_i2c_clock_enable(i2c);
 	return 0;
 }

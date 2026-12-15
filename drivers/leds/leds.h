@@ -16,6 +16,16 @@
 #include <linux/rwsem.h>
 #include <linux/leds.h>
 
+#ifdef CONFIG_ATC_METAZONE
+/* Jancar LCD backlight limits, see led-class.c */
+unsigned int led_jancar_level(struct led_classdev *led_cdev, unsigned int value);
+#else
+static inline unsigned int led_jancar_level(struct led_classdev *led_cdev, unsigned int value)
+{
+	return value;
+}
+#endif
+
 static inline int led_get_brightness(struct led_classdev *led_cdev)
 {
 	return led_cdev->brightness;

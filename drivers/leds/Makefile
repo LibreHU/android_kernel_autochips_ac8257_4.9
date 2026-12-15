@@ -88,3 +88,6 @@ obj-$(CONFIG_LEDS_USER)			+= uleds.o
 
 # LED Triggers
 obj-$(CONFIG_LEDS_TRIGGERS)		+= trigger/
+
+# Jancar LCD backlight limits (led-class.c) are saved in the Autochips MetaZone
+CFLAGS_led-class.o += -I$(srctree)/drivers/misc/autochips/inc/metazone

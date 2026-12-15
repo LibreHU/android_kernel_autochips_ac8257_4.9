@@ -72,7 +72,132 @@ static ssize_t max_brightness_show(struct device *dev,
 
 	return sprintf(buf, "%u\n", led_cdev->max_brightness);
 }
+
+#ifdef CONFIG_ATC_METAZONE
+#include "metazone.h"
+#include "metazone_ioctl.h"
+
+/*
+ * Jancar (autochips-gpl-jancar, led-class.c / led-core.c / leds.h): adjustable limits of the LCD
+ * backlight. A level 1..max_brightness asked by Android is mapped linearly to min..max (hardware
+ * levels 0..255), max = 202 by default (about 79 %). The limits are saved in the MetaZone
+ * (0x101D7 = 0x51525354 when set, 0x101D8 = max, 0x101D9 = min), so the values chosen on the stock
+ * firmware stay. Writes keep the Jancar meaning (a percentage, inverted):
+ *   min_brightness <p> -> max = 255 - p * 255 / 100    max_brightness <p> -> min = 255 - p * 255 / 100
+ * LibreHU changes:
+ * - only the "lcd-backlight" device is limited (Jancar maps every LED);
+ * - level 0 stays 0 (Jancar maps it to min: the backlight never turned off with min > 0);
+ * - reading max_brightness gives the standard value (Jancar returns min, which breaks the Android
+ *   code that scales brightness with max_brightness);
+ * - "brightness" reads back the level asked by Android, not the mapped one;
+ * - MetaZone values checked (min <= max <= 255) and read again until the MetaZone is ready
+ *   (Jancar reads once, at the first change, even when the MetaZone is not ready yet);
+ * - new limits applied at once (Jancar waits for the next brightness change and had to drop the
+ *   "level changed" test of mtk_leds.c for it).
+ */
+#define JANCAR_BL_SET_INDEX	0x101D7
+#define JANCAR_BL_MAX_INDEX	0x101D8
+#define JANCAR_BL_MIN_INDEX	0x101D9
+#define JANCAR_BL_SET_MAGIC	0x51525354
+
+static unsigned int jancar_bl_max = 202;
+static unsigned int jancar_bl_min;
+static bool jancar_bl_loaded;
+
+static bool led_is_jancar_backlight(struct led_classdev *led_cdev)
+{
+	return led_cdev->name && !strcmp(led_cdev->name, "lcd-backlight");
+}
+
+static void jancar_bl_load(void)
+{
+	unsigned int magic, max, min;
+	u32 ret;
+
+	ret = MetaZone_Read(JANCAR_BL_SET_INDEX, &magic);
+	if (ret == MZ_NO_INIT)
+		return;	/* MetaZone not ready yet: read again at the next change */
+	jancar_bl_loaded = true;
+	if (ret != MZ_SUCCESS || magic != JANCAR_BL_SET_MAGIC)
+		return;
+	if (MetaZone_Read(JANCAR_BL_MAX_INDEX, &max) != MZ_SUCCESS ||
+	    MetaZone_Read(JANCAR_BL_MIN_INDEX, &min) != MZ_SUCCESS || max > 255 || min > max)
+		return;
+	jancar_bl_max = max;
+	jancar_bl_min = min;
+}
+
+unsigned int led_jancar_level(struct led_classdev *led_cdev, unsigned int value)
+{
+	if (!value || !led_is_jancar_backlight(led_cdev) || !led_cdev->max_brightness)
+		return value;
+	if (!jancar_bl_loaded)
+		jancar_bl_load();
+	return value * (jancar_bl_max - jancar_bl_min) / led_cdev->max_brightness + jancar_bl_min;
+}
+
+/* buf: percentage written to the sysfs file; limit: &jancar_bl_min or &jancar_bl_max */
+static ssize_t jancar_bl_store(struct device *dev, const char *buf, size_t size,
+			       unsigned int *limit)
+{
+	struct led_classdev *led_cdev = dev_get_drvdata(dev);
+	unsigned long p;
+	unsigned int value, min, max;
+	int ret;
+
+	if (!led_is_jancar_backlight(led_cdev))
+		return -EINVAL;
+	ret = kstrtoul(buf, 10, &p);
+	if (ret)
+		return ret;
+	if (p > 100)
+		return -EINVAL;
+	value = 255 - p * 255 / 100;
+	min = limit == &jancar_bl_min ? value : jancar_bl_min;
+	max = limit == &jancar_bl_max ? value : jancar_bl_max;
+	if (min > max)
+		return -EINVAL;
+	jancar_bl_loaded = true;
+	*limit = value;
+	MetaZone_Write(JANCAR_BL_SET_INDEX, JANCAR_BL_SET_MAGIC);
+	MetaZone_Write(JANCAR_BL_MAX_INDEX, jancar_bl_max);
+	MetaZone_Write(JANCAR_BL_MIN_INDEX, jancar_bl_min);
+	MetaZone_Flush(true);
+	mutex_lock(&led_cdev->led_access);
+	if (!led_sysfs_is_disabled(led_cdev))
+		led_set_brightness(led_cdev, led_cdev->brightness);
+	mutex_unlock(&led_cdev->led_access);
+	return size;
+}
+
+static ssize_t max_brightness_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	return jancar_bl_store(dev, buf, size, &jancar_bl_min);
+}
+static DEVICE_ATTR_RW(max_brightness);
+
+static ssize_t min_brightness_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct led_classdev *led_cdev = dev_get_drvdata(dev);
+
+	if (!led_is_jancar_backlight(led_cdev))
+		return -EINVAL;
+	if (!jancar_bl_loaded)
+		jancar_bl_load();
+	return sprintf(buf, "%u\n", jancar_bl_max);	/* as Jancar: the max level */
+}
+
+static ssize_t min_brightness_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	return jancar_bl_store(dev, buf, size, &jancar_bl_max);
+}
+static DEVICE_ATTR_RW(min_brightness);
+#else
 static DEVICE_ATTR_RO(max_brightness);
+#endif
 
 #ifdef CONFIG_LEDS_TRIGGERS
 static DEVICE_ATTR(trigger, 0644, led_trigger_show, led_trigger_store);
@@ -88,6 +213,9 @@ static const struct attribute_group led_trigger_group = {
 static struct attribute *led_class_attrs[] = {
 	&dev_attr_brightness.attr,
 	&dev_attr_max_brightness.attr,
+#ifdef CONFIG_ATC_METAZONE
+	&dev_attr_min_brightness.attr,
+#endif
 	NULL,
 };
 

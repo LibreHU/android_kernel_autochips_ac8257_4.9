@@ -546,9 +546,37 @@ int IMM_get_adc_channel_num(char *channel_name, int len)
 	return -1;
 }
 
+/*
+ * Jancar (autochips-gpl-jancar): every reading is the mean of 5 samples without the lowest and the
+ * highest one (mean of the good samples when fewer than 3 could be read), then calibrated.
+ * LibreHU changes: signed types (Jancar passes an unsigned int as the int *rawdata), and data /
+ * rawdata are left untouched when no sample could be read (Jancar then returns 0 V and raw 0).
+ */
+#define AUXADC_SAMPLES 5
+
 int IMM_GetOneChannelValue(int dwChannel, int data[4], int *rawdata)
 {
-	return IMM_auxadc_GetOneChannelValue(dwChannel, data, rawdata);
+	int i, n = 0, raw, sum = 0, lo = INT_MAX, hi = INT_MIN, ret = -1;
+
+	for (i = 0; i < AUXADC_SAMPLES; i++) {
+		ret = IMM_auxadc_GetOneChannelValue(dwChannel, data, &raw);
+		if (ret)
+			continue;
+		sum += raw;
+		lo = min(lo, raw);
+		hi = max(hi, raw);
+		n++;
+	}
+	if (!n)
+		return ret;
+	if (n > 2)
+		sum = (sum - lo - hi) / (n - 2);
+	else
+		sum /= n;
+	if (rawdata != NULL)
+		*rawdata = sum;
+	mt_auxadc_get_cali_data(sum, data, true);
+	return 0;
 }
 
 /* 1v == 1000000 uv

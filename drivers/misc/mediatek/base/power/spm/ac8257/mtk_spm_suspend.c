@@ -507,6 +507,12 @@ unsigned int spm_go_to_sleep(void)
 	mt6357_upmu_set_rg_ldo_vusb33_en(0);
 	spm_mtcmos_ctrl_vdp(0);
 	spm_mtcmos_ctrl_vdi(0);
+	/* Jancar: SD card (vmc, vmch) and camera / AHD receiver (vcamio, vcama, vcamd) LDOs off */
+	mt6357_upmu_set_rg_ldo_vmc_en(0);
+	mt6357_upmu_set_rg_ldo_vmch_en(0);
+	mt6357_upmu_set_rg_ldo_vcamio_en(0);
+	mt6357_upmu_set_rg_ldo_vcama_en(0);
+	mt6357_upmu_set_rg_ldo_vcamd_en(0);
 
 	// PAD_URXD1 / PAD_UTXD1 / PAD_URXD2 / PAD_UTXD2
 	// Should use GPIO Mode / Input / No Pull up No Pull down
@@ -555,6 +561,11 @@ unsigned int spm_go_to_sleep(void)
 	//mt6357_upmu_set_rg_ldo_vio28_en(1);
 	//mt6357_upmu_set_rg_ldo_vio18_en(1);
 	mt6357_upmu_set_rg_ldo_vusb33_en(1);
+	mt6357_upmu_set_rg_ldo_vmc_en(1);
+	mt6357_upmu_set_rg_ldo_vmch_en(1);
+	mt6357_upmu_set_rg_ldo_vcamio_en(1);
+	mt6357_upmu_set_rg_ldo_vcama_en(1);
+	mt6357_upmu_set_rg_ldo_vcamd_en(1);
 #endif
 
 	spm_suspend_footprint(SPM_SUSPEND_LEAVE_WFI);
