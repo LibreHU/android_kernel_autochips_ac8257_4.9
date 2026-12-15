@@ -77,13 +77,13 @@ static u32 lowmem_debug_level = 1;
 /*
  * Processes the low memory killer never kills, by task name (comm), separated by commas.
  * The Jancar kernel (autochips-gpl-jancar) skips "jancar.services" (hard-coded, substring match,
- * log line at every scan). LibreHU protects its own service, org.librehu.service, by default.
- * Android 9 sets the comm of an app process to the last 15 characters of its process name
- * (AndroidRuntime::setArgv0): "org.librehu.service" -> "librehu.service",
- * "com.jancar.services" -> "jancar.services". To also protect the Jancar service:
- *   echo librehu.service,jancar.services > /sys/module/lowmemorykiller/parameters/protect
+ * log line at every scan). LibreHU protects its own service, org.librehu.service, and the Jancar
+ * one by default. Android 9 sets the comm of an app process to the last 15 characters of its
+ * process name (AndroidRuntime::setArgv0): "org.librehu.service" -> "librehu.service",
+ * "com.jancar.services" -> "jancar.services". The list can be changed at run time:
+ *   echo librehu.service > /sys/module/lowmemorykiller/parameters/protect
  */
-static char lowmem_protect[64] = "librehu.service";
+static char lowmem_protect[64] = "librehu.service,jancar.services";
 
 static bool lowmem_protected(const char *comm)
 {
