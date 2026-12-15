@@ -2586,6 +2586,9 @@ UINT32 DSI_dcs_read_lcm_reg_v3(enum DISP_MODULE_ENUM module,
 	return recv_data_cnt;
 }
 
+/* see DSI_set_cmdq_V2() */
+static int dsi_force_generic;
+
 void DSI_set_cmdq_V2(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 	unsigned int cmd, unsigned char count, unsigned char *para_list,
 	unsigned char force_update)
@@ -2596,6 +2599,13 @@ void DSI_set_cmdq_V2(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 	struct DSI_T0_INS t0;
 	struct DSI_T2_INS t2;
 
+	/*
+	 * Jancar (stock kernel and autochips-gpl-jancar): once the panel table sends command 0x7A with the
+	 * single parameter 0xC1, every later command below 0xB0 goes as a generic packet instead of a DCS
+	 * one, as the panel controller that uses 0x7A / 0xC1 expects.
+	 */
+	if ((count == 1) && (cmd == 0x7A) && (para_list[0] == 0xC1))
+		dsi_force_generic = 1;
 	memset(&t0, 0, sizeof(struct DSI_T0_INS));
 	memset(&t2, 0, sizeof(struct DSI_T2_INS));
 	if (module == DISP_MODULE_DSI0)
@@ -2615,7 +2625,7 @@ void DSI_set_cmdq_V2(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 		vm_data = DSI_VM_CMD_REG[d]->data;
 		DSI_READREG32(struct DSI_VM_CMD_CON_REG *,
 			&vm_cmdq, &DSI_REG[d]->DSI_VM_CMD_CON);
-		if (cmd < 0xB0) {
+		if ((cmd < 0xB0) && !dsi_force_generic) {
 			if (count > 1) {
 				vm_cmdq.LONG_PKT = 1;
 				vm_cmdq.CM_DATA_ID = DSI_DCS_LONG_PACKET_ID;
@@ -2715,7 +2725,7 @@ void DSI_set_cmdq_V2(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 		}
 	} else { /* cmd mode */
 		dsi_wait_not_busy(module, cmdq);
-		if (cmd < 0xB0) {
+		if ((cmd < 0xB0) && !dsi_force_generic) {
 			struct DSI_CMDQ *cmdq_reg;
 
 			cmdq_reg = DSI_CMDQ_REG[d]->data;
