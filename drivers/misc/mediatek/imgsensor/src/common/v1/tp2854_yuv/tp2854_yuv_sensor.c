@@ -1,5 +1,6 @@
 /*
 * Copyright (c) 2019 AutoChips Inc.
+* Copyright (C) 2026 LibreHU
 *
 * This program is free software; you can redistribute it and/or modify
 * it under the terms of the GNU General Public License version 2 as
@@ -16,21 +17,26 @@
 *
 * Filename:
 * ---------
-*   tp2854_yuv_Sensor.c
+*   tp2854_yuv_sensor.c
 *
 * Project:
 * --------
 *   Android P on AC8257
- *
- * Description:
- * ------------
- *   Image sensor driver function
- *
- * Author:
- * -------
- *   Atc0168
- *
- ******************************************************************************/
+*
+* Description:
+* ------------
+*   Techpoint TP2855 (4-channel HD-TVI / AHD decoder, MIPI CSI-2 4 lanes) in the "tp2854_yuv"
+*   slot of the sensor list, as in the Jancar sources and in the stock UJC201 kernel (4.9.117+
+*   #25 and #72: TP2855_* functions behind TP2854_YUV_SensorInit). The camera HAL keeps seeing
+*   the tp2854_yuv entry; the chip answering at 0x88 must report ID 0x2855.
+*   Register sequences are the Jancar ones (checked against the stock binary). Format from
+*   MetaZone 0x101e2 (Jancar settings: 0 720p25, 1 1080p25, 2 720p30, 3 1080p30); 0x1019d is
+*   set to 0 when a TP2855 answers (the TP9963 driver sets it to 1).
+*   LibreHU changes: everything static, the 720p size is restored when the format goes back
+*   from 1080p (the stock driver keeps 1080p until reboot), MetaZone read always built (Jancar
+*   needed JANCAR_BOARD_COMMON from the build environment, else forced 720p30).
+*
+******************************************************************************/
 
 #include <linux/videodev2.h>
 #include <linux/i2c.h>
@@ -47,28 +53,36 @@
 #include "kd_imgsensor_define.h"
 #include "kd_imgsensor_errcode.h"
 
-#include "tp2854_yuv_sensor.h"
+#include "tp2855_yuv_sensor.h"
+#include "metazone/metazone.h"
+#include "metazone/metazone_ioctl.h"
 
-static kal_uint16 tp2854_i2c_write_id = 0x88;
-static int tp2854_i2c_speed = 400;
-//static VIDEO_FORMAT source_format = FORMAT_MAX;
+/* Camera format chosen in the Jancar settings. */
+#define METAZONE_JAC_SENSOR_FORMAT	0x101e2
+/* AHD decoder found: 0 = TP2855, 1 = TP9963. */
+#define METAZONE_SENSOR_ID		0x1019d
 
-kal_uint32 TP2854_isp_master_clock;
+#define TP2855_IMAGE_SENSOR_FHD_WIDTH	1920
+#define TP2855_IMAGE_SENSOR_FHD_HEIGHT	1080
 
+static kal_uint16 tp2855_i2c_write_id = 0x88;
+static int tp2855_i2c_speed = 400;
+static VIDEO_FORMAT source_format = FORMAT_MAX;
 
-static kal_uint32 input_source_width = TP2854_IMAGE_SENSOR_HD25_WIDTH;
-static kal_uint32 input_source_height = TP2854_IMAGE_SENSOR_HD25_HEIGHT;
+static kal_uint32 TP2855_isp_master_clock;
 
-MSDK_SENSOR_CONFIG_STRUCT TP2854SensorConfigData;
+/* What the camera HAL is told: always 1280 x 720, per channel size below. */
+static kal_uint32 input_source_width = TP2855_IMAGE_SENSOR_HD25_WIDTH;
+static kal_uint32 input_source_height = TP2855_IMAGE_SENSOR_HD25_HEIGHT;
+static kal_uint32 input_source_width_ch = TP2855_IMAGE_SENSOR_HD25_WIDTH;
+static kal_uint32 input_source_height_ch = TP2855_IMAGE_SENSOR_HD25_HEIGHT;
 
-/****************************Modify Following Strings for Debug****************************/
-#define PFX "[TP2854]"
+static MSDK_SENSOR_CONFIG_STRUCT TP2855SensorConfigData;
 
+#define PFX "[TP2855]"
 
-/****************************   Modify end    *******************************************/
-#define LOG_DBG(format, args...)    pr_debug(PFX " %s " format, __FUNCTION__, ##args)
-#define LOG_INF(format, args...)    pr_info(PFX " %s " format, __FUNCTION__, ##args)
-#define LOG_ERR(format, args...)    pr_err(PFX " %s " format, __FUNCTION__, ##args)
+#define LOG_INF(format, args...)    pr_info(PFX " %s " format, __func__, ##args)
+#define LOG_ERR(format, args...)    pr_err(PFX " %s " format, __func__, ##args)
 
 static struct SENSOR_VC_INFO_STRUCT SENSOR_VC_INFO[3] = {
 	/* Preview mode setting */
@@ -91,270 +105,206 @@ static struct SENSOR_VC_INFO_STRUCT SENSOR_VC_INFO[3] = {
 	 0x03, 0x1E, 0x02d0, 0x0120}
 };
 
-static kal_uint16 TP2854_read_cmos_sensor(kal_uint32 addr)
+struct tp2855_reg {
+	u8 reg;
+	u8 val;
+};
+
+/* Video page (0x40 = 0x04, all channels), after 0xf5. 720p: Techpoint's HD + AHD settings. */
+static const struct tp2855_reg tp2855_hd_25[] = {
+	{0x02, 0x42}, {0x07, 0xc0}, {0x0b, 0xc0}, {0x0c, 0x13},
+	{0x0d, 0x50}, {0x15, 0x13}, {0x16, 0x15}, {0x17, 0x00},
+	{0x18, 0x19}, {0x19, 0xd0}, {0x1a, 0x25}, {0x1c, 0x07},
+	{0x1d, 0xbc}, {0x20, 0x30}, {0x21, 0x84}, {0x22, 0x36},
+	{0x23, 0x3c}, {0x2b, 0x60}, {0x2c, 0x0a}, {0x2d, 0x30},
+	{0x2e, 0x70}, {0x30, 0x48}, {0x31, 0xbb}, {0x32, 0x2e},
+	{0x33, 0x90}, {0x35, 0x25}, {0x38, 0x00}, {0x39, 0x18},
+	{0x02, 0x46}, {0x0d, 0x71}, {0x20, 0x40}, {0x21, 0x46},
+	{0x25, 0xfe}, {0x26, 0x01}, {0x2c, 0x3a}, {0x2d, 0x5a},
+	{0x2e, 0x40}, {0x30, 0x9e}, {0x31, 0x20}, {0x32, 0x10},
+	{0x33, 0x90},
+};
+
+static const struct tp2855_reg tp2855_hd_30[] = {
+	{0x02, 0x42}, {0x07, 0xc0}, {0x0b, 0xc0}, {0x0c, 0x13},
+	{0x0d, 0x50}, {0x15, 0x13}, {0x16, 0x15}, {0x17, 0x00},
+	{0x18, 0x19}, {0x19, 0xd0}, {0x1a, 0x25}, {0x1c, 0x06},
+	{0x1d, 0x72}, {0x20, 0x30}, {0x21, 0x84}, {0x22, 0x36},
+	{0x23, 0x3c}, {0x2b, 0x60}, {0x2c, 0x0a}, {0x2d, 0x30},
+	{0x2e, 0x70}, {0x30, 0x48}, {0x31, 0xbb}, {0x32, 0x2e},
+	{0x33, 0x90}, {0x35, 0x25}, {0x38, 0x00}, {0x39, 0x18},
+	{0x02, 0x46}, {0x0d, 0x70}, {0x20, 0x40}, {0x21, 0x46},
+	{0x25, 0xfe}, {0x26, 0x01}, {0x2c, 0x3a}, {0x2d, 0x5a},
+	{0x2e, 0x40}, {0x30, 0x9d}, {0x31, 0xca}, {0x32, 0x01},
+	{0x33, 0xd0},
+};
+
+static const struct tp2855_reg tp2855_fhd_25[] = {
+	{0x02, 0x40}, {0x07, 0xc0}, {0x0b, 0xc0}, {0x0c, 0x03},
+	{0x0d, 0x50}, {0x15, 0x03}, {0x16, 0xd2}, {0x17, 0x80},
+	{0x18, 0x29}, {0x19, 0x38}, {0x1a, 0x47}, {0x1c, 0x0a},
+	{0x1d, 0x50}, {0x20, 0x30}, {0x21, 0x84}, {0x22, 0x36},
+	{0x23, 0x3c}, {0x2b, 0x60}, {0x2c, 0x0a}, {0x2d, 0x30},
+	{0x2e, 0x70}, {0x30, 0x48}, {0x31, 0xbb}, {0x32, 0x2e},
+	{0x33, 0x90}, {0x35, 0x05}, {0x38, 0x00}, {0x39, 0x1c},
+	{0x02, 0x44}, {0x0d, 0x73}, {0x15, 0x01}, {0x16, 0xf0},
+	{0x20, 0x3c}, {0x21, 0x46}, {0x25, 0xfe}, {0x26, 0x0d},
+	{0x2c, 0x3a}, {0x2d, 0x54}, {0x2e, 0x40}, {0x30, 0xa5},
+	{0x31, 0x86}, {0x32, 0xfb}, {0x33, 0x60},
+};
+
+static const struct tp2855_reg tp2855_fhd_30[] = {
+	{0x02, 0x40}, {0x07, 0xc0}, {0x0b, 0xc0}, {0x0c, 0x03},
+	{0x0d, 0x50}, {0x15, 0x03}, {0x16, 0xd2}, {0x17, 0x80},
+	{0x18, 0x29}, {0x19, 0x38}, {0x1a, 0x47}, {0x1c, 0x08},
+	{0x1d, 0x98}, {0x20, 0x30}, {0x21, 0x84}, {0x22, 0x36},
+	{0x23, 0x3c}, {0x2b, 0x60}, {0x2c, 0x0a}, {0x2d, 0x30},
+	{0x2e, 0x70}, {0x30, 0x48}, {0x31, 0xbb}, {0x32, 0x2e},
+	{0x33, 0x90}, {0x35, 0x05}, {0x38, 0x00}, {0x39, 0x1c},
+	{0x02, 0x44}, {0x0d, 0x72}, {0x15, 0x01}, {0x16, 0xf0},
+	{0x20, 0x38}, {0x21, 0x46}, {0x25, 0xfe}, {0x26, 0x0d},
+	{0x2c, 0x3a}, {0x2d, 0x54}, {0x2e, 0x40}, {0x30, 0xa5},
+	{0x31, 0x95}, {0x32, 0xe0}, {0x33, 0x60},
+};
+
+/* MIPI page: 4 lanes, then CSI-2 output on and back to the video page. */
+static const struct tp2855_reg tp2855_mipi_out[] = {
+	{0x40, 0x08}, {0x01, 0xf0}, {0x02, 0x01}, {0x08, 0x0f},
+	{0x20, 0x44}, {0x34, 0xe4}, {0x15, 0x0c}, {0x25, 0x08},
+	{0x26, 0x06}, {0x27, 0x11}, {0x29, 0x0a}, {0x33, 0x07},
+	{0x33, 0x00}, {0x14, 0x33}, {0x14, 0xb3}, {0x14, 0x33},
+	{0x23, 0x02}, {0x23, 0x00}, {0x40, 0x04},
+};
+
+static kal_uint16 TP2855_read_cmos_sensor(kal_uint32 addr)
 {
 	kal_uint16 get_byte = 0;
+
 	char pu_send_cmd[1] = { (char)(addr & 0xFF) };
 
-	iReadRegI2C(pu_send_cmd, 1, (u8 *) &get_byte, 1, tp2854_i2c_write_id);
+	iReadRegI2C(pu_send_cmd, 1, (u8 *) &get_byte, 1, tp2855_i2c_write_id);
+
 	return get_byte;
 }
 
-static int TP2854_write_cmos_sensor(kal_uint32 addr, kal_uint32 para)
+static int TP2855_write_cmos_sensor(kal_uint32 addr, kal_uint32 para)
 {
 	char pu_send_cmd[2] = { (char)(addr & 0xFF), (char)(para & 0xFF) };
 
 	return iWriteRegI2CTiming(
-		pu_send_cmd, 2, tp2854_i2c_write_id, tp2854_i2c_speed);
+		pu_send_cmd, 2, tp2855_i2c_write_id, tp2855_i2c_speed);
 }
 
-void TP2854_Sensor_Init(void)
+static void TP2855_write_table(const struct tp2855_reg *tbl, int n)
 {
-	//video setting
-	LOG_INF("TP2854_Sensor_Init enter!\n");
-	TP2854_write_cmos_sensor(0x40, 0x04); //video page, write all
+	int i;
 
-#if 0
-	//NTSC
-	TP2854_write_cmos_sensor(0x02, 0xc7);
-	TP2854_write_cmos_sensor(0x0c, 0x13);
-	TP2854_write_cmos_sensor(0x0d, 0x50);
-
-	TP2854_write_cmos_sensor(0x15, 0x13);
-	TP2854_write_cmos_sensor(0x16, 0x60);
-	TP2854_write_cmos_sensor(0x17, 0x80);
-	TP2854_write_cmos_sensor(0x18, 0x12);
-	TP2854_write_cmos_sensor(0x19, 0xf0);
-	TP2854_write_cmos_sensor(0x1a, 0x07);
-	TP2854_write_cmos_sensor(0x1c, 0x09);
-	TP2854_write_cmos_sensor(0x1d, 0x38);
-
-	TP2854_write_cmos_sensor(0x20, 0x40);
-	TP2854_write_cmos_sensor(0x21, 0x84);
-	TP2854_write_cmos_sensor(0x22, 0x36);
-	TP2854_write_cmos_sensor(0x23, 0x3c);
-
-	TP2854_write_cmos_sensor(0x2b, 0x70);
-	TP2854_write_cmos_sensor(0x2c, 0x2a);
-	TP2854_write_cmos_sensor(0x2d, 0x68);
-	TP2854_write_cmos_sensor(0x2e, 0x57);
-
-	TP2854_write_cmos_sensor(0x30, 0x62);
-	TP2854_write_cmos_sensor(0x31, 0xbb);
-	TP2854_write_cmos_sensor(0x32, 0x96);
-	TP2854_write_cmos_sensor(0x33, 0xc0);
-
-#endif
-
-#if 0
-	//PAL
-	TP2854_write_cmos_sensor(0x02, 0xc7);
-	TP2854_write_cmos_sensor(0x0c, 0x13);
-	TP2854_write_cmos_sensor(0x0d, 0x51);
-
-	TP2854_write_cmos_sensor(0x15, 0x13);
-	TP2854_write_cmos_sensor(0x16, 0x76);
-	TP2854_write_cmos_sensor(0x17, 0x80);
-	TP2854_write_cmos_sensor(0x18, 0x17);
-	TP2854_write_cmos_sensor(0x19, 0x20);
-	TP2854_write_cmos_sensor(0x1a, 0x17);
-	TP2854_write_cmos_sensor(0x1c, 0x09);
-	TP2854_write_cmos_sensor(0x1d, 0x48);
-
-	TP2854_write_cmos_sensor(0x20, 0x48);
-	TP2854_write_cmos_sensor(0x21, 0x84);
-	TP2854_write_cmos_sensor(0x22, 0x37);
-	TP2854_write_cmos_sensor(0x23, 0x3f);
-
-	TP2854_write_cmos_sensor(0x2b, 0x70);
-	TP2854_write_cmos_sensor(0x2c, 0x2a);
-	TP2854_write_cmos_sensor(0x2d, 0x64);
-	TP2854_write_cmos_sensor(0x2e, 0x56);
-
-	TP2854_write_cmos_sensor(0x30, 0x7a);
-	TP2854_write_cmos_sensor(0x31, 0x4a);
-	TP2854_write_cmos_sensor(0x32, 0x4d);
-	TP2854_write_cmos_sensor(0x33, 0xf0);
-
-#endif
-#if 1
-	//AHD 720P@30fps
-	TP2854_write_cmos_sensor(0x02, 0xc2);
-	TP2854_write_cmos_sensor(0x07, 0xc0);
-	TP2854_write_cmos_sensor(0x0b, 0xc0);
-	TP2854_write_cmos_sensor(0x0c, 0x13);
-	TP2854_write_cmos_sensor(0x0d, 0x50);
-
-	TP2854_write_cmos_sensor(0x15, 0x13);
-	TP2854_write_cmos_sensor(0x16, 0x15);
-	TP2854_write_cmos_sensor(0x17, 0x00);
-	TP2854_write_cmos_sensor(0x18, 0x19);
-	TP2854_write_cmos_sensor(0x19, 0xd0);
-	TP2854_write_cmos_sensor(0x1a, 0x25);
-	//TP2854_write_cmos_sensor(0x1c, 0x07);//0x07 for 720p@25fps
-	//TP2854_write_cmos_sensor(0x1d, 0xbc);//0xbc for 720p@25fps
-	TP2854_write_cmos_sensor(0x1c, 0x06);//0x06 for 720p@30fps
-	TP2854_write_cmos_sensor(0x1d, 0x72);//0x72 for 720p@30fps
-
-	TP2854_write_cmos_sensor(0x20, 0x30);
-	TP2854_write_cmos_sensor(0x21, 0x84);
-	TP2854_write_cmos_sensor(0x22, 0x36);
-	TP2854_write_cmos_sensor(0x23, 0x3c);
-
-	TP2854_write_cmos_sensor(0x2b, 0x60);
-	TP2854_write_cmos_sensor(0x2c, 0x0a);
-	TP2854_write_cmos_sensor(0x2d, 0x30);
-	TP2854_write_cmos_sensor(0x2e, 0x70);
-
-	TP2854_write_cmos_sensor(0x30, 0x48);
-	TP2854_write_cmos_sensor(0x31, 0xbb);
-	TP2854_write_cmos_sensor(0x32, 0x2e);
-	TP2854_write_cmos_sensor(0x33, 0x90);
-
-	TP2854_write_cmos_sensor(0x35, 0x25);
-	TP2854_write_cmos_sensor(0x38, 0x00);
-	TP2854_write_cmos_sensor(0x39, 0x18);
-
-	TP2854_write_cmos_sensor(0x4e, 0x00);
-	TP2854_write_cmos_sensor(0xf5, 0xf0);
-
-	TP2854_write_cmos_sensor(0x02, 0xc6);
-
-	//TP2854_write_cmos_sensor(0x0d, 0x71);//25fps
-	TP2854_write_cmos_sensor(0x0d, 0x70);
-
-	TP2854_write_cmos_sensor(0x20, 0x40);
-	TP2854_write_cmos_sensor(0x21, 0x46);
-
-	TP2854_write_cmos_sensor(0x25, 0xfe);
-	TP2854_write_cmos_sensor(0x26, 0x01);
-
-	TP2854_write_cmos_sensor(0x2c, 0x3a);
-	TP2854_write_cmos_sensor(0x2d, 0x5a);
-	TP2854_write_cmos_sensor(0x2e, 0x40);
-
-	//TP2854_write_cmos_sensor(0x30, 0x9e);//25fps
-	//TP2854_write_cmos_sensor(0x31, 0x20);//25fps
-	//TP2854_write_cmos_sensor(0x32, 0x10);//25fps
-	//TP2854_write_cmos_sensor(0x33, 0x90);//25fps
-	TP2854_write_cmos_sensor(0x30, 0x9d);
-	TP2854_write_cmos_sensor(0x31, 0xc8);//ca
-	TP2854_write_cmos_sensor(0x32, 0x01);
-	TP2854_write_cmos_sensor(0x33, 0xd0);
-#endif
-	//mipi setting
-	TP2854_write_cmos_sensor(0x40, 0x08);//MIPI page
-	TP2854_write_cmos_sensor(0x01, 0xf8);
-	TP2854_write_cmos_sensor(0x02, 0x01);
-	TP2854_write_cmos_sensor(0x08, 0x0f);
-	TP2854_write_cmos_sensor(0x13, 0x24);
-	TP2854_write_cmos_sensor(0x14, 0x04);
-	TP2854_write_cmos_sensor(0x15, 0x00);
-	TP2854_write_cmos_sensor(0x20, 0x44);
-	TP2854_write_cmos_sensor(0x34, 0x1b);
-	TP2854_write_cmos_sensor(0x25, 0x0a);
-	TP2854_write_cmos_sensor(0x26, 0x06);
-	TP2854_write_cmos_sensor(0x27, 0x03);
-
-	/* disable MIPI CSI2 output */
-	TP2854_write_cmos_sensor(0x23, 0x02);
-
-	/* enable MIPI CSI2 output */
-	TP2854_write_cmos_sensor(0x23, 0x00);
-
-	//set decoder page
-	TP2854_write_cmos_sensor(0x40, 0x04);
+	for (i = 0; i < n; i++)
+		TP2855_write_cmos_sensor(tbl[i].reg, tbl[i].val);
 }
 
-static UINT32 TP2854ForceUpdateFormat(void)
+static void jac_set_params(void)
 {
-#if 0
-	UINT8 reg_value_00 = 0;
-	UINT8 Vdet=0;
-	UINT8 F30=0;
-
-	mdelay(500);
-	TP2854_write_cmos_sensor(0x40,0x00);
-	reg_value_00=TP2854_read_cmos_sensor(0x03);
-	LOG_INF("tp2854 TP2854ForceUpdateFormat 00 0x03= 0x%x\n",reg_value_00);
-	LOG_INF("tp2854 TP2854ForceUpdateFormat 00 0x01= 0x%x\n",TP2854_read_cmos_sensor(0x01));
-	mdelay(500);
-	TP2854_write_cmos_sensor(0x40,0x01);
-	reg_value_00=TP2854_read_cmos_sensor(0x03);
-	LOG_INF("tp2854 TP2854ForceUpdateFormat 01 0x03= 0x%x\n",reg_value_00);
-	LOG_INF("tp2854 TP2854ForceUpdateFormat 01 0x01= 0x%x\n",TP2854_read_cmos_sensor(0x01));
-	mdelay(500);
-	TP2854_write_cmos_sensor(0x40,0x02);
-	reg_value_00=TP2854_read_cmos_sensor(0x03);
-	LOG_INF("tp2854 TP2854ForceUpdateFormat 02 0x03= 0x%x\n",reg_value_00);
-	LOG_INF("tp2854 TP2854ForceUpdateFormat 02 0x01= 0x%x\n",TP2854_read_cmos_sensor(0x01));
-	mdelay(500);
-	TP2854_write_cmos_sensor(0x40,0x03);
-	reg_value_00=TP2854_read_cmos_sensor(0x03);
-	LOG_INF("tp2854 TP2854ForceUpdateFormat 03 0x03= 0x%x\n",reg_value_00);
-	LOG_INF("tp2854 TP2854ForceUpdateFormat 03 0x01= 0x%x\n",TP2854_read_cmos_sensor(0x01));
-	if (reg_value_00 & (1<<4)){
-		LOG_INF("NO video input is detected");
-		return ERROR_NONE;
+	if ((source_format == FHD_25) || (source_format == FHD_30)) {
+		input_source_width_ch = TP2855_IMAGE_SENSOR_FHD_WIDTH;
+		input_source_height_ch = TP2855_IMAGE_SENSOR_FHD_HEIGHT;
+	} else {
+		input_source_width_ch = TP2855_IMAGE_SENSOR_HD25_WIDTH;
+		input_source_height_ch = TP2855_IMAGE_SENSOR_HD25_HEIGHT;
 	}
-	Vdet = (reg_value_00>>5);
-	F30 = (reg_value_00&1);
-	if ((Vdet == 0x00)&&(F30 == 0x00)){
-		input_source_width = TP2854_IMAGE_SENSOR_PAL_WIDTH;
-		input_source_height = TP2854_IMAGE_SENSOR_PAL_HEIGHT;
-		source_format = FORMAT_PAL;
-	}
-	else if ((Vdet == 0x00)&&(F30 == 0x01)){
-		input_source_width = TP2854_IMAGE_SENSOR_PAL_WIDTH;
-		input_source_height = TP2854_IMAGE_SENSOR_PAL_HEIGHT;
-		source_format = FORMAT_NTSC;
-	}
-	else if ((Vdet == 0x01)&&(F30 == 0x00)){
-		input_source_width = TP2854_IMAGE_SENSOR_PAL_WIDTH;
-		input_source_height = TP2854_IMAGE_SENSOR_PAL_HEIGHT;
-		source_format = FORMAT_HD25;
-	}
-	else if ((Vdet == 0x01)&&(F30 == 0x01)){
-		input_source_width = TP2854_IMAGE_SENSOR_PAL_WIDTH;
-		input_source_height = TP2854_IMAGE_SENSOR_PAL_HEIGHT;
-		source_format = FORMAT_HD30;
-	}
-	else if ((Vdet == 0x02)&&(F30 == 0x00)){
-		input_source_width = TP2854_IMAGE_SENSOR_PAL_WIDTH;
-		input_source_height = TP2854_IMAGE_SENSOR_PAL_HEIGHT;
-		source_format = FORMAT_FHD25;
-	}
-	else if ((Vdet == 0x02)&&(F30 == 0x01)){
-		input_source_width = TP2854_IMAGE_SENSOR_PAL_WIDTH;
-		input_source_height = TP2854_IMAGE_SENSOR_PAL_HEIGHT;
-		source_format = FORMAT_FHD30;
-	}
-#endif
-	return ERROR_NONE;
-
+	LOG_INF("input_source_width = %d,input_source_height = %d\n",
+		input_source_width_ch, input_source_height_ch);
 }
 
-static UINT32 TP2854_GetSensorID(uint32_t *sensorId)
+static void jac_detect_format_from_metazone(void)
+{
+	unsigned int value = 0;
+
+	if (MZ_SUCCESS != MetaZone_Read(METAZONE_JAC_SENSOR_FORMAT, &value))
+		LOG_ERR("TP2855 YUV metazone read fail\n");
+	else
+		LOG_INF("metazone value = %d\n", value);
+
+	switch (value) {
+	case 1:
+		source_format = FHD_25;
+		break;
+	case 2:
+		source_format = HD_30;
+		break;
+	case 3:
+		source_format = FHD_30;
+		break;
+	default:
+		source_format = HD_25;
+		break;
+	}
+}
+
+static void TP2855_Sensor_Init(void)
+{
+	unsigned char tmp;
+
+	LOG_INF("source_format = %d\n", source_format);
+	switch (source_format) {
+	case HD_25:
+	case HD_30:
+		TP2855_write_cmos_sensor(0x40, 0x04); /* video page, write all */
+		tmp = TP2855_read_cmos_sensor(0xf5);
+		TP2855_write_cmos_sensor(0xf5, tmp | 0x0f);
+		if (source_format == HD_25)
+			TP2855_write_table(tp2855_hd_25, ARRAY_SIZE(tp2855_hd_25));
+		else
+			TP2855_write_table(tp2855_hd_30, ARRAY_SIZE(tp2855_hd_30));
+		break;
+	case FHD_25:
+	case FHD_30:
+		TP2855_write_cmos_sensor(0x40, 0x04); /* video page, write all */
+		TP2855_write_cmos_sensor(0xf5, 0xf0);
+		if (source_format == FHD_25)
+			TP2855_write_table(tp2855_fhd_25, ARRAY_SIZE(tp2855_fhd_25));
+		else
+			TP2855_write_table(tp2855_fhd_30, ARRAY_SIZE(tp2855_fhd_30));
+		break;
+	default:
+		break;
+	}
+
+	TP2855_write_table(tp2855_mipi_out, ARRAY_SIZE(tp2855_mipi_out));
+}
+
+static UINT32 TP2855_GetSensorID(uint32_t *sensorId)
 {
 	int retry = 3;
+	unsigned int metazone_sensor_id_value = 0;
+
 	do {
-		*sensorId = ((TP2854_read_cmos_sensor(0xfe) << 8) | TP2854_read_cmos_sensor(0xff));
-		LOG_INF("sensor id = 0x%x", *sensorId);
+		*sensorId = ((TP2855_read_cmos_sensor(0xfe) << 8) | TP2855_read_cmos_sensor(0xff));
+		LOG_INF("sensor id = 0x%x\n", *sensorId);
 		if (*sensorId == SENSOR_ID)
 			break;
 		retry--;
 	} while (retry > 0);
 
-	if (*sensorId != SENSOR_ID){
+	if (*sensorId != SENSOR_ID) {
 		*sensorId = 0xFFFFFFFF;
 		return ERROR_SENSOR_CONNECT_FAIL;
 	}
 
+	if (MZ_SUCCESS != MetaZone_Read(METAZONE_SENSOR_ID, &metazone_sensor_id_value)) {
+		LOG_ERR("metazone read fail\n");
+	} else {
+		if (metazone_sensor_id_value != 0) {
+			MetaZone_Write(METAZONE_SENSOR_ID, 0);
+			MetaZone_Flush(1);
+		}
+		LOG_INF("metazone_sensor_id = %d\n", metazone_sensor_id_value);
+	}
 	return ERROR_NONE;
 }
 
-UINT32 TP2854Preview(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
-					 MSDK_SENSOR_CONFIG_STRUCT *sensor_config_data)
+static UINT32 TP2855Preview(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
+		MSDK_SENSOR_CONFIG_STRUCT *sensor_config_data)
 {
 	LOG_INF("Enter\n");
 
@@ -363,14 +313,14 @@ UINT32 TP2854Preview(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
 	image_window->ExposureWindowWidth = input_source_width;
 	image_window->ExposureWindowHeight = input_source_height;
 
-	memcpy(&TP2854SensorConfigData, sensor_config_data, sizeof(MSDK_SENSOR_CONFIG_STRUCT));
+	memcpy(&TP2855SensorConfigData, sensor_config_data, sizeof(MSDK_SENSOR_CONFIG_STRUCT));
 
 	LOG_INF("Leave\n");
 	return ERROR_NONE;
 }
 
-UINT32 TP2854Capture(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
-					 MSDK_SENSOR_CONFIG_STRUCT *sensor_config_data)
+static UINT32 TP2855Capture(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
+		MSDK_SENSOR_CONFIG_STRUCT *sensor_config_data)
 {
 	LOG_INF("Enter\n");
 
@@ -379,13 +329,12 @@ UINT32 TP2854Capture(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
 	image_window->ExposureWindowWidth = input_source_width;
 	image_window->ExposureWindowHeight = input_source_height;
 
-	memcpy(&TP2854SensorConfigData, sensor_config_data, sizeof(MSDK_SENSOR_CONFIG_STRUCT));
+	memcpy(&TP2855SensorConfigData, sensor_config_data, sizeof(MSDK_SENSOR_CONFIG_STRUCT));
 	LOG_INF("Leave\n");
 	return ERROR_NONE;
 }
 
-
-UINT32 TP2854GetResolution(MSDK_SENSOR_RESOLUTION_INFO_STRUCT *pSensorResolution)
+static UINT32 TP2855GetResolution(MSDK_SENSOR_RESOLUTION_INFO_STRUCT *pSensorResolution)
 {
 	pSensorResolution->SensorFullWidth = input_source_width;
 	pSensorResolution->SensorFullHeight = input_source_height;
@@ -393,61 +342,59 @@ UINT32 TP2854GetResolution(MSDK_SENSOR_RESOLUTION_INFO_STRUCT *pSensorResolution
 	pSensorResolution->SensorPreviewHeight = input_source_height;
 	pSensorResolution->SensorVideoWidth = input_source_width;
 	pSensorResolution->SensorVideoHeight = input_source_height;
-	pSensorResolution->SensorCh0Width = input_source_width;
-	pSensorResolution->SensorCh0Height = input_source_height;
-	pSensorResolution->SensorCh1Width = input_source_width;
-	pSensorResolution->SensorCh1Height = input_source_height;
-	pSensorResolution->SensorCh2Width = input_source_width;
-	pSensorResolution->SensorCh2Height = input_source_height;
-	pSensorResolution->SensorCh3Width = input_source_width;
-	pSensorResolution->SensorCh3Height = input_source_height;
+	pSensorResolution->SensorCh0Width = input_source_width_ch;
+	pSensorResolution->SensorCh0Height = input_source_height_ch;
+	pSensorResolution->SensorCh1Width = input_source_width_ch;
+	pSensorResolution->SensorCh1Height = input_source_height_ch;
+	pSensorResolution->SensorCh2Width = input_source_width_ch;
+	pSensorResolution->SensorCh2Height = input_source_height_ch;
+	pSensorResolution->SensorCh3Width = input_source_width_ch;
+	pSensorResolution->SensorCh3Height = input_source_height_ch;
 
 	return ERROR_NONE;
 }
 
-UINT32 TP2854Open(void)
+static UINT32 TP2855Open(void)
 {
-	volatile signed char i;
+	int i;
 	UINT32 sensor_id = 0;
-	LOG_INF("TP2854Open Enter\n");
 
-	for (i = 0; i < 3; i++){
-		TP2854_GetSensorID(&sensor_id);
-		if (sensor_id != SENSOR_ID){
-			LOG_INF("TP2854 YUV read sensor id failed\n");
+	LOG_INF("TP2855Open Enter\n");
+
+	/* Stock: 3 checks in a row (each one already retries 3 times). */
+	for (i = 0; i < 3; i++) {
+		TP2855_GetSensorID(&sensor_id);
+		if (sensor_id != SENSOR_ID) {
+			LOG_INF("TP2855 YUV read sensor id failed\n");
 			return ERROR_SENSOR_CONNECT_FAIL;
 		}
 	}
-
-	TP2854_Sensor_Init();
-	TP2854ForceUpdateFormat();
-	LOG_INF("Leave\n");
+	jac_detect_format_from_metazone();
+	jac_set_params();
+	TP2855_Sensor_Init();
+	LOG_INF("TP2855Open leave\n");
 	return ERROR_NONE;
 }
 
-UINT32 TP2854Close(void)
+static UINT32 TP2855Close(void)
 {
-	LOG_INF("TP2854Close");
+	LOG_INF("TP2855Close\n");
 	return ERROR_NONE;
 }
 
-SIGNAL_STATUS TP2854_Get_SignalStatus(void)
+static SIGNAL_STATUS TP2855_Get_SignalStatus(unsigned int ch)
 {
-	UINT32 value = 0xff;
-	SIGNAL_STATUS signal_status = SIGNAL_IDLE;
+	UINT32 value;
 
-	LOG_INF("get signal status enter\n");
-	value = TP2854_read_cmos_sensor(0x00);
-	if ((value & 0x10) == 0x00 ){
-		signal_status = SIGNAL_READY;
-	}else{
-		signal_status = SIGNAL_LOST;
-	}
-	LOG_INF("get signal status leave and current signal status is %d\n", signal_status);
-	return signal_status;
+	if (ch > 3)
+		ch = 0;
+	TP2855_write_cmos_sensor(0x40, ch);
+	value = TP2855_read_cmos_sensor(0x01);
+
+	return (value == 0x7a) ? SIGNAL_READY : SIGNAL_LOST;
 }
 
-UINT32 TP2854GetInfo(enum MSDK_SCENARIO_ID_ENUM ScenarioId,
+static UINT32 TP2855GetInfo(enum MSDK_SCENARIO_ID_ENUM ScenarioId,
 		MSDK_SENSOR_INFO_STRUCT *pSensorInfo,
 		MSDK_SENSOR_CONFIG_STRUCT *pSensorConfigData)
 {
@@ -455,7 +402,6 @@ UINT32 TP2854GetInfo(enum MSDK_SCENARIO_ID_ENUM ScenarioId,
 	pSensorInfo->SensorPreviewResolutionY = input_source_height;
 	pSensorInfo->SensorFullResolutionX = input_source_width;
 	pSensorInfo->SensorFullResolutionY = input_source_height;
-	//LOG_INF("tp2854 TP2854GetInfo\n");
 	pSensorInfo->SensorCameraPreviewFrameRate = 30;
 	pSensorInfo->SensorVideoFrameRate = 30;
 	pSensorInfo->SensorStillCaptureFrameRate = 10;
@@ -468,7 +414,7 @@ UINT32 TP2854GetInfo(enum MSDK_SCENARIO_ID_ENUM ScenarioId,
 
 	pSensorInfo->SensorClockPolarity = SENSOR_CLOCK_POLARITY_LOW;
 	pSensorInfo->SensorClockFallingPolarity = SENSOR_CLOCK_POLARITY_LOW;
-	pSensorInfo->SensorHsyncPolarity = SENSOR_CLOCK_POLARITY_LOW; //inverse
+	pSensorInfo->SensorHsyncPolarity = SENSOR_CLOCK_POLARITY_LOW;
 	pSensorInfo->SensorVsyncPolarity = SENSOR_CLOCK_POLARITY_LOW;
 
 	pSensorInfo->SensorInterruptDelayLines = 1;
@@ -487,57 +433,30 @@ UINT32 TP2854GetInfo(enum MSDK_SCENARIO_ID_ENUM ScenarioId,
 	pSensorInfo->SensorMIPILaneNumber = SENSOR_MIPI_4_LANE;
 	pSensorInfo->MIPIDataLowPwr2HighSpeedTermDelayCount = 0;
 	pSensorInfo->MIPICLKLowPwr2HighSpeedTermDelayCount = 0;
-	pSensorInfo->SensorWidthSampling = 0;  // 0 is default 1x
-	pSensorInfo->SensorHightSampling = 0;   // 0 is default 1x
+	pSensorInfo->SensorWidthSampling = 0;  /* 0 is default 1x */
+	pSensorInfo->SensorHightSampling = 0;  /* 0 is default 1x */
 	pSensorInfo->SensorPacketECCOrder = 1;
 	pSensorInfo->MIPIDataLowPwr2HighSpeedSettleDelayCount = 30;
 
 	pSensorInfo->SettleDelayMode = MIPI_SETTLEDELAY_MANUAL;
 	pSensorInfo->MIPIsensorType = MIPI_OPHY_NCSI2;
 
-	switch (ScenarioId) {
-	case MSDK_SCENARIO_ID_CAMERA_PREVIEW:
-	case MSDK_SCENARIO_ID_VIDEO_PREVIEW:
-		pSensorInfo->SensorClockFreq = 24;
-		pSensorInfo->SensorClockDividCount = 3;
-		pSensorInfo->SensorClockRisingCount = 0;
-		pSensorInfo->SensorClockFallingCount = 2;
-		pSensorInfo->SensorPixelClockCount = 3;
-		pSensorInfo->SensorDataLatchCount = 2;
-		pSensorInfo->SensorGrabStartX = 0;
-		pSensorInfo->SensorGrabStartY = 0;
-		break;
+	/* Same timing for every scenario. */
+	pSensorInfo->SensorClockFreq = 24;
+	pSensorInfo->SensorClockDividCount = 3;
+	pSensorInfo->SensorClockRisingCount = 0;
+	pSensorInfo->SensorClockFallingCount = 2;
+	pSensorInfo->SensorPixelClockCount = 3;
+	pSensorInfo->SensorDataLatchCount = 2;
+	pSensorInfo->SensorGrabStartX = 0;
+	pSensorInfo->SensorGrabStartY = 0;
 
-	case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
-		pSensorInfo->SensorClockFreq = 24;
-		pSensorInfo->SensorClockDividCount = 3;
-		pSensorInfo->SensorClockRisingCount = 0;
-		pSensorInfo->SensorClockFallingCount = 2;
-		pSensorInfo->SensorPixelClockCount = 3;
-		pSensorInfo->SensorDataLatchCount = 2;
-		pSensorInfo->SensorGrabStartX = 0;
-		pSensorInfo->SensorGrabStartY = 0;
-		break;
-
-	default:
-		pSensorInfo->SensorClockFreq = 24;
-		pSensorInfo->SensorClockDividCount = 3;
-		pSensorInfo->SensorClockRisingCount = 0;
-		pSensorInfo->SensorClockFallingCount = 2;
-		pSensorInfo->SensorPixelClockCount = 3;
-		pSensorInfo->SensorDataLatchCount = 2;
-		pSensorInfo->SensorGrabStartX = 0;
-		pSensorInfo->SensorGrabStartY = 0;
-		break;
-	}
-
-	memcpy(pSensorConfigData, &TP2854SensorConfigData, sizeof(MSDK_SENSOR_CONFIG_STRUCT));
+	memcpy(pSensorConfigData, &TP2855SensorConfigData, sizeof(MSDK_SENSOR_CONFIG_STRUCT));
 
 	return ERROR_NONE;
-
 }
 
-UINT32 TP2854Control(enum MSDK_SCENARIO_ID_ENUM ScenarioId,
+static UINT32 TP2855Control(enum MSDK_SCENARIO_ID_ENUM ScenarioId,
 		MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *pImageWindow,
 		MSDK_SENSOR_CONFIG_STRUCT *pSensorConfigData)
 {
@@ -545,13 +464,11 @@ UINT32 TP2854Control(enum MSDK_SCENARIO_ID_ENUM ScenarioId,
 	switch (ScenarioId) {
 	case MSDK_SCENARIO_ID_CAMERA_PREVIEW:
 	case MSDK_SCENARIO_ID_VIDEO_PREVIEW:
-		TP2854Preview(pImageWindow, pSensorConfigData);
+		TP2855Preview(pImageWindow, pSensorConfigData);
 		break;
 	case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
-		TP2854Capture(pImageWindow, pSensorConfigData);
+		TP2855Capture(pImageWindow, pSensorConfigData);
 		break;
-
-
 	default:
 		break;
 	}
@@ -561,24 +478,29 @@ UINT32 TP2854Control(enum MSDK_SCENARIO_ID_ENUM ScenarioId,
 	return ERROR_NONE;
 }
 
-UINT32 TP2854FeatureControl(MSDK_SENSOR_FEATURE_ENUM FeatureId,
-		UINT8 *pFeaturePara,UINT32 *pFeatureParaLen)
+static void TP2855_Set_Picture(unsigned long long *feature_data, kal_uint32 reg)
+{
+	unsigned int channel = (unsigned int)feature_data[0];
+	unsigned int value = (unsigned int)feature_data[1];
+
+	LOG_INF("Channel is %d, register 0x%x value is %d\n", channel, reg, value);
+	TP2855_write_cmos_sensor(0x40, channel);
+	TP2855_write_cmos_sensor(reg, value);
+}
+
+static UINT32 TP2855FeatureControl(MSDK_SENSOR_FEATURE_ENUM FeatureId,
+		UINT8 *pFeaturePara, UINT32 *pFeatureParaLen)
 {
 	UINT16 *pFeatureReturnPara16 = (UINT16 *) pFeaturePara;
 	UINT32 *pFeatureReturnPara32 = (UINT32 *) pFeaturePara;
 	UINT32 *pFeatureData32 = (UINT32 *) pFeaturePara;
-	UINT32 *feature_data_32 = (UINT32 *) pFeaturePara;
 	MSDK_SENSOR_CONFIG_STRUCT *pSensorConfigData = (MSDK_SENSOR_CONFIG_STRUCT *) pFeaturePara;
 	MSDK_SENSOR_REG_INFO_STRUCT *pSensorRegData = (MSDK_SENSOR_REG_INFO_STRUCT *) pFeaturePara;
 	struct SENSOR_VC_INFO_STRUCT *pvcinfo;
 	unsigned long long *feature_data = (unsigned long long *)pFeaturePara;
-	//LOG_INF("tp2854 TP2854FeatureControl FeatureId = %d\n",FeatureId);
+
 	switch (FeatureId) {
 	case SENSOR_FEATURE_GET_RESOLUTION:
-		*pFeatureReturnPara16++ = input_source_width;
-		*pFeatureReturnPara16 = input_source_height;
-		*pFeatureParaLen = 4;
-		break;
 	case SENSOR_FEATURE_GET_PERIOD:
 		*pFeatureReturnPara16++ = input_source_width;
 		*pFeatureReturnPara16 = input_source_height;
@@ -588,25 +510,17 @@ UINT32 TP2854FeatureControl(MSDK_SENSOR_FEATURE_ENUM FeatureId,
 		*pFeatureReturnPara32 = 648000000;
 		*pFeatureParaLen = 4;
 		break;
-	case SENSOR_FEATURE_SET_ESHUTTER:
-		break;
-	case SENSOR_FEATURE_SET_NIGHTMODE:
-		break;
-	case SENSOR_FEATURE_SET_GAIN:
-		break;
-	case SENSOR_FEATURE_SET_FLASHLIGHT:
-		break;
 	case SENSOR_FEATURE_SET_ISP_MASTER_CLOCK_FREQ:
-		TP2854_isp_master_clock = *pFeatureData32;
+		TP2855_isp_master_clock = *pFeatureData32;
 		break;
 	case SENSOR_FEATURE_SET_REGISTER:
-		TP2854_write_cmos_sensor(pSensorRegData->RegAddr, pSensorRegData->RegData);
+		TP2855_write_cmos_sensor(pSensorRegData->RegAddr, pSensorRegData->RegData);
 		break;
 	case SENSOR_FEATURE_GET_REGISTER:
-		pSensorRegData->RegData = TP2854_read_cmos_sensor(pSensorRegData->RegAddr);
+		pSensorRegData->RegData = TP2855_read_cmos_sensor(pSensorRegData->RegAddr);
 		break;
 	case SENSOR_FEATURE_GET_CONFIG_PARA:
-		memcpy(pSensorConfigData, &TP2854SensorConfigData, sizeof(MSDK_SENSOR_CONFIG_STRUCT));
+		memcpy(pSensorConfigData, &TP2855SensorConfigData, sizeof(MSDK_SENSOR_CONFIG_STRUCT));
 		*pFeatureParaLen = sizeof(MSDK_SENSOR_CONFIG_STRUCT);
 		break;
 	case SENSOR_FEATURE_SET_CCT_REGISTER:
@@ -615,45 +529,34 @@ UINT32 TP2854FeatureControl(MSDK_SENSOR_FEATURE_ENUM FeatureId,
 	case SENSOR_FEATURE_CAMERA_PARA_TO_SENSOR:
 	case SENSOR_FEATURE_SENSOR_TO_CAMERA_PARA:
 	case SENSOR_FEATURE_GET_GROUP_COUNT:
-		*pFeatureReturnPara32++ = 0;
+		*pFeatureReturnPara32 = 0;
 		*pFeatureParaLen = 4;
-		break;
-	case SENSOR_FEATURE_GET_GROUP_INFO:
-	case SENSOR_FEATURE_GET_ITEM_INFO:
-	case SENSOR_FEATURE_SET_ITEM_INFO:
-	case SENSOR_FEATURE_GET_ENG_INFO:
 		break;
 	case SENSOR_FEATURE_GET_LENS_DRIVER_ID:
 		*pFeatureReturnPara32 = LENS_DRIVER_ID_DO_NOT_CARE;
 		*pFeatureParaLen = 4;
 		break;
 	case SENSOR_FEATURE_CHECK_SENSOR_ID:
-		TP2854_GetSensorID(pFeatureData32);
+		TP2855_GetSensorID(pFeatureData32);
 		break;
 	case SENSOR_FEATURE_GET_VC_INFO:
-	LOG_INF("TP2854 SENSOR_FEATURE_GET_VC_INFO %d\n",
-		(UINT16) *feature_data);
-
-		pvcinfo =
-		(struct SENSOR_VC_INFO_STRUCT *) (uintptr_t) (*(feature_data + 1));
-
-		switch (*feature_data_32) {
+		LOG_INF("SENSOR_FEATURE_GET_VC_INFO %d\n", (UINT16) *feature_data);
+		pvcinfo = (struct SENSOR_VC_INFO_STRUCT *) (uintptr_t) (*(feature_data + 1));
+		switch (*pFeatureData32) {
 		case MSDK_SCENARIO_ID_CAMERA_CAPTURE_JPEG:
 			memcpy((void *)pvcinfo, (void *)&SENSOR_VC_INFO[1],
-			sizeof(struct SENSOR_VC_INFO_STRUCT));
+				sizeof(struct SENSOR_VC_INFO_STRUCT));
 			break;
 		case MSDK_SCENARIO_ID_VIDEO_PREVIEW:
 			memcpy((void *)pvcinfo, (void *)&SENSOR_VC_INFO[2],
-			sizeof(struct SENSOR_VC_INFO_STRUCT));
+				sizeof(struct SENSOR_VC_INFO_STRUCT));
 			break;
 		case MSDK_SCENARIO_ID_CAMERA_PREVIEW:
 		default:
-				memcpy((void *)pvcinfo, (void *)&SENSOR_VC_INFO[0],
+			memcpy((void *)pvcinfo, (void *)&SENSOR_VC_INFO[0],
 				sizeof(struct SENSOR_VC_INFO_STRUCT));
 			break;
-			}
-	break;
-	case SENSOR_FEATURE_GET_DELAY_INFO:
+		}
 		break;
 	case SENSOR_FEATURE_GET_PIXEL_RATE:
 		*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) = 364500000;
@@ -664,6 +567,29 @@ UINT32 TP2854FeatureControl(MSDK_SENSOR_FEATURE_ENUM FeatureId,
 	case SENSOR_FEATURE_GET_DEFAULT_FRAME_RATE_BY_SCENARIO:
 		*(MUINT32 *)(uintptr_t)(*(feature_data + 1)) = 250;
 		break;
+	case SENSOR_FEATURE_GET_CH0_SIGNAL_STATUS:
+		*pFeatureData32 = TP2855_Get_SignalStatus(0);
+		break;
+	case SENSOR_FEATURE_GET_CH1_SIGNAL_STATUS:
+		*pFeatureData32 = TP2855_Get_SignalStatus(1);
+		break;
+	case SENSOR_FEATURE_GET_CH2_SIGNAL_STATUS:
+		*pFeatureData32 = TP2855_Get_SignalStatus(2);
+		break;
+	case SENSOR_FEATURE_GET_CH3_SIGNAL_STATUS:
+		*pFeatureData32 = TP2855_Get_SignalStatus(3);
+		break;
+	case SENSOR_FEATURE_SET_BRIGHTNESS_VALUE:
+		TP2855_Set_Picture(feature_data, 0x10); /* default 0, -64..63 */
+		break;
+	case SENSOR_FEATURE_SET_CONTRAST_VALUE:
+		TP2855_Set_Picture(feature_data, 0x11); /* default 64, 0..127 */
+		break;
+	case SENSOR_FEATURE_SET_SATURATION_VALUE:
+		TP2855_Set_Picture(feature_data, 0x12); /* default 64, 0..127 */
+		break;
+	case SENSOR_FEATURE_SET_HUE_VALUE:
+		TP2855_Set_Picture(feature_data, 0x13); /* default 0, -128..127 */
 		break;
 	default:
 		break;
@@ -671,30 +597,18 @@ UINT32 TP2854FeatureControl(MSDK_SENSOR_FEATURE_ENUM FeatureId,
 	return ERROR_NONE;
 }
 
-
-static struct SENSOR_FUNCTION_STRUCT sensor_func =
-{
-	TP2854Open,
-	TP2854GetInfo,
-	TP2854GetResolution,
-	TP2854FeatureControl,
-	TP2854Control,
-	TP2854Close,
-	TP2854_Get_SignalStatus
+static struct SENSOR_FUNCTION_STRUCT sensor_func = {
+	TP2855Open,
+	TP2855GetInfo,
+	TP2855GetResolution,
+	TP2855FeatureControl,
+	TP2855Control,
+	TP2855Close
 };
 
-UINT32 TP2854_YUV_SensorInit(
-			struct SENSOR_FUNCTION_STRUCT **pfFunc)
+UINT32 TP2854_YUV_SensorInit(struct SENSOR_FUNCTION_STRUCT **pfFunc)
 {
-	if (pfFunc != NULL){
+	if (pfFunc != NULL)
 		*pfFunc = &sensor_func;
-	}
 	return ERROR_NONE;
 }
-
-
-
-
-
-
-
