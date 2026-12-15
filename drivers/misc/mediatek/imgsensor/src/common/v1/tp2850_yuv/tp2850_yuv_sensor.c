@@ -61,7 +61,14 @@
 
 #define METAZONE_AHD_FORMAT_DEFAULT             0x10045
 
-static kal_uint16 tp2850_i2c_write_id = 0x88;
+/*
+ * I2C address (8-bit write id): 0x88 or 0x8A depending on the board (the Jancar kernel uses 0x8A
+ * for the TP2850 and the TP9951), found by TP2850_GetSensorID().
+ */
+static const kal_uint16 tp2850_i2c_ids[] = { 0x8A, 0x88 };
+static kal_uint16 tp2850_i2c_write_id = 0x8A;
+/* chip found: SENSOR_ID (TP2850) or SENSOR_ID_9951 (TP9951, Jancar boards) */
+static uint32_t tp2850_chip_id = SENSOR_ID_ERROR;
 static int tp2850_i2c_speed = 400;
 static VIDEO_FORMAT source_format = FORMAT_MAX;
 kal_uint32 TP2850_isp_master_clock;
@@ -848,24 +855,29 @@ static VIDEO_FORMAT _TP2850_Format_Detect(void)
 }
 
 
+/*
+ * TP2850 or TP9951 (Jancar, autochips-gpl-jancar), at either I2C address. Both are reported as
+ * SENSOR_ID, as the Jancar kernel does, so that the camera HAL takes the TP9951 for a TP2850.
+ */
 static UINT32 TP2850_GetSensorID(uint32_t *sensorId)
 {
-	int retry = 3;
-	do {
-		*sensorId = ((TP2850_read_cmos_sensor(0xfe) << 8) | TP2850_read_cmos_sensor(0xff));
-		LOG_INF("sensor id = 0x%x\n", *sensorId);
-		if (*sensorId == SENSOR_ID) {
-			break;
+	int i, retry;
+
+	for (i = 0; i < ARRAY_SIZE(tp2850_i2c_ids); i++) {
+		tp2850_i2c_write_id = tp2850_i2c_ids[i];
+		for (retry = 3; retry > 0; retry--) {
+			*sensorId = ((TP2850_read_cmos_sensor(0xfe) << 8) | TP2850_read_cmos_sensor(0xff));
+			LOG_INF("sensor id = 0x%x at 0x%x\n", *sensorId, tp2850_i2c_write_id);
+			if (*sensorId == SENSOR_ID || *sensorId == SENSOR_ID_9951) {
+				tp2850_chip_id = *sensorId;
+				*sensorId = SENSOR_ID;
+				return ERROR_NONE;
+			}
 		}
-		retry--;
-	} while (retry > 0);
-
-	if (*sensorId != SENSOR_ID) {
-		*sensorId = SENSOR_ID_ERROR;
-		return ERROR_SENSOR_CONNECT_FAIL;
 	}
-
-	return ERROR_NONE;
+	tp2850_chip_id = SENSOR_ID_ERROR;
+	*sensorId = SENSOR_ID_ERROR;
+	return ERROR_SENSOR_CONNECT_FAIL;
 }
 
 UINT32 TP2850Preview(MSDK_SENSOR_EXPOSURE_WINDOW_STRUCT *image_window,
@@ -919,7 +931,8 @@ SIGNAL_STATUS TP2850_SignalStatus_Get(void)
 	SIGNAL_STATUS signal_status = SIGNAL_IDLE;
 
 	value = TP2850_read_cmos_sensor(0x01);
-	if ((value & 0x80) == 0x00 ) {
+	/* Jancar: decoder status 0x7a (no video loss, locked), not only "no video loss" (bit 7) */
+	if (value == 0x7a) {
 		signal_status = SIGNAL_READY;
 	} else {
 		signal_status = SIGNAL_LOST;
@@ -1002,27 +1015,42 @@ UINT32 TP2850Open(void)
 		LOG_ERR("TP2850 YUV read sensor id failed\n");
 		return ERROR_SENSOR_CONNECT_FAIL;
 	}
-#if 0
+	/*
+	 * Jancar: the AHD format chosen in the stock settings (MetaZone 0x10045) is used when set,
+	 * else the TP2850 detects it. The TP9951 cannot detect it: without a MetaZone format it is not
+	 * initialized, as in the Jancar kernel. LibreHU: the TVI formats are accepted for the TP9951
+	 * (the Jancar kernel added them to the TP9951 init but kept the HD_25..FHD_30 test here).
+	 */
 	if (MZ_SUCCESS != MetaZone_Read(METAZONE_AHD_FORMAT_DEFAULT, &value)) {
 		LOG_ERR("TP2850 YUV metazone read fail\n");
+		value = 0;
 	} else {
 		LOG_INF("metazone value = %d\n",value);
 	}
-#endif
-	if ((FORMAT_HD_25 <= value) && (FORMAT_FHD_30 >= value)) {
+	if (((FORMAT_HD_25 <= value) && (FORMAT_FHD_30 >= value)) ||
+	    (tp2850_chip_id == SENSOR_ID_9951 &&
+	     FORMAT_TVI_HD_25 <= value && FORMAT_TVI_FHD_30 >= value)) {
 		source_format = value;
 		TP2850_Param_Set(source_format);
-	} else {
+	} else if (tp2850_chip_id == SENSOR_ID) {
 		TP2850_Sensor_PreInit();
 		mdelay(100);
 		source_format = TP2850_Format_Detect();
+	} else {
+		LOG_ERR("TP9951: no AHD format in the MetaZone, not initialized\n");
+		source_format = FORMAT_MAX;
 	}
 
 	if (FORMAT_MAX != source_format) {
-		TP2850_Sensor_Init(source_format);
-		TP2850_Hvlock_Detect();
+		if (tp2850_chip_id == SENSOR_ID_9951) {
+			TP9951_sensor_init(source_format, tp2850_i2c_write_id);
+			TP2850_Hvlock_Detect();
+		} else {
+			TP2850_Sensor_Init(source_format);
+			TP2850_Hvlock_Detect();
+			TP2850_Clk_Enable();
+		}
 	}
-	TP2850_Clk_Enable();
 	LOG_INF("Leave\n");
 	return ERROR_NONE;
 }
@@ -1234,15 +1262,15 @@ UINT32 TP2850FeatureControl(MSDK_SENSOR_FEATURE_ENUM FeatureId,
 		break;
 	case SENSOR_FEATURE_SET_BRIGHTNESS_VALUE:
 		LOG_INF("brigntness value is %llu .\n", *(feature_data + 1));
-		TP2850_write_cmos_sensor(0x10, *(feature_data + 1) >> 1);//default is 0, -64~63
+		TP2850_write_cmos_sensor(0x10, *(feature_data + 1));//default is 0, -64~63
 		break;
 	case SENSOR_FEATURE_SET_CONTRAST_VALUE:
 		LOG_INF("contrast value is %llu .\n", *(feature_data + 1));
-		TP2850_write_cmos_sensor(0x11, *(feature_data + 1) >> 1);//default is 64, 0~127
+		TP2850_write_cmos_sensor(0x11, *(feature_data + 1));//default is 64, 0~127
 		break;
 	case SENSOR_FEATURE_SET_SATURATION_VALUE:
 		LOG_INF("saturation value is %llu .\n", *(feature_data + 1));
-		TP2850_write_cmos_sensor(0x12, *(feature_data + 1) >> 1);//default is 64, 0~127
+		TP2850_write_cmos_sensor(0x12, *(feature_data + 1));//default is 64, 0~127
 		break;
 	case SENSOR_FEATURE_SET_HUE_VALUE:
 		LOG_INF("hue value is %llu .\n", *(feature_data + 1));

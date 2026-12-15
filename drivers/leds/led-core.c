@@ -31,7 +31,7 @@ static int __led_set_brightness(struct led_classdev *led_cdev,
 	if (!led_cdev->brightness_set)
 		return -ENOTSUPP;
 
-	led_cdev->brightness_set(led_cdev, value);
+	led_cdev->brightness_set(led_cdev, led_jancar_level(led_cdev, value));
 
 	return 0;
 }
@@ -42,7 +42,7 @@ static int __led_set_brightness_blocking(struct led_classdev *led_cdev,
 	if (!led_cdev->brightness_set_blocking)
 		return -ENOTSUPP;
 
-	return led_cdev->brightness_set_blocking(led_cdev, value);
+	return led_cdev->brightness_set_blocking(led_cdev, led_jancar_level(led_cdev, value));
 }
 
 static void led_timer_function(unsigned long data)

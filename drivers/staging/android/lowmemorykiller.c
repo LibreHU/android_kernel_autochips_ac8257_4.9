@@ -64,6 +64,34 @@
 static DEFINE_SPINLOCK(lowmem_shrink_lock);
 static short lowmem_warn_adj, lowmem_no_warn_adj = 200;
 static u32 lowmem_debug_level = 1;
+
+/*
+ * Processes the low memory killer never kills, by task name (comm), separated by commas.
+ * The Jancar kernel (autochips-gpl-jancar) skips "jancar.services" (hard-coded, substring match,
+ * log line at every scan). LibreHU protects its own service, org.librehu.service, by default.
+ * Android 9 sets the comm of an app process to the last 15 characters of its process name
+ * (AndroidRuntime::setArgv0): "org.librehu.service" -> "librehu.service",
+ * "com.jancar.services" -> "jancar.services". To also protect the Jancar service:
+ *   echo librehu.service,jancar.services > /sys/module/lowmemorykiller/parameters/protect
+ */
+static char lowmem_protect[64] = "librehu.service";
+
+static bool lowmem_protected(const char *comm)
+{
+	size_t len = strlen(comm);
+	const char *s = lowmem_protect;
+
+	while (*s) {
+		size_t n = strcspn(s, ", \n");
+
+		if (n == len && !strncmp(s, comm, len))
+			return true;
+		s += n;
+		if (*s)
+			s++;
+	}
+	return false;
+}
 static short lowmem_adj[6] = {
 	0,
 	1,
@@ -440,6 +468,11 @@ static unsigned long lowmem_scan(struct shrinker *s, struct shrink_control *sc)
 		if (tsk->flags & PF_KTHREAD)
 			continue;
 
+		if (lowmem_protected(tsk->comm)) {
+			lowmem_print(2, "skip protected '%s' (%d)\n", tsk->comm, tsk->pid);
+			continue;
+		}
+
 		if (task_lmk_waiting(tsk) &&
 		    time_before_eq(jiffies, lowmem_deathpending_timeout)) {
 			rcu_read_unlock();
@@ -659,5 +692,6 @@ module_param_array_named(adj, lowmem_adj, short, &lowmem_adj_size, 0644);
 module_param_array_named(minfree, lowmem_minfree, uint, &lowmem_minfree_size,
 			 0644);
 module_param_named(debug_level, lowmem_debug_level, uint, 0644);
+module_param_string(protect, lowmem_protect, sizeof(lowmem_protect), 0644);
 module_param_named(debug_adj, lowmem_warn_adj, short, 0644);
 module_param_named(no_debug_adj, lowmem_no_warn_adj, short, 0644);

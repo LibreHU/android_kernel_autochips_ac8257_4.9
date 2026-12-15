@@ -399,6 +399,10 @@ struct mt_i2c {
 	struct mt_i2c_ext ext_data;
 	const struct mtk_i2c_compatible *dev_comp;
 	struct i2c_info rec_info[I2C_RECORD_LEN];
+	/* Jancar: SCL / SDA pins put in GPIO mode during suspend, see mt_i2c_suspend_noirq() */
+	bool gpio_ids_valid;	/* "scl-gpio-id" and "sda-gpio-id" both in the DT */
+	int scl_mode;		/* pin modes saved at suspend, -1 when not switched */
+	int sda_mode;
 };
 
 #if defined(CONFIG_MTK_FPGA) || defined(CONFIG_FPGA_EARLY_PORTING)
@@ -413,6 +417,8 @@ struct mt_i2c {
 #endif
 
 extern void gpio_dump_regs_range(int start, int end);
+extern int gpio_get_mode(unsigned int pin);
+extern int gpio_set_mode(unsigned int pin, int val);
 extern void i2c_dump_info(struct mt_i2c *i2c);
 #if defined(CONFIG_MTK_GIC_EXT)
 extern void mt_irq_dump_status(unsigned int irq);

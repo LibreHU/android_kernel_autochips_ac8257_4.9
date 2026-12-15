@@ -1751,6 +1751,27 @@ static ssize_t mtk_gpio_show_pin(struct device *dev,
 
 #if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
 #define PULL_DELAY 50 /* in ms */
+
+/*
+ * Jancar (autochips-gpl-jancar): read / set the mux mode of a pin, used by i2c-mtk (I2C pins in GPIO
+ * mode during suspend) and by the standby GPIOs of mtk_sleep.c. Returns -EINVAL when the pin
+ * controller is not probed yet or the pin does not exist.
+ */
+int gpio_get_mode(unsigned int pin)
+{
+	if (!pctl || pin >= pctl->chip->ngpio)
+		return -EINVAL;
+	return mtk_pinmux_get(pctl->chip, pin);
+}
+EXPORT_SYMBOL(gpio_get_mode);
+
+int gpio_set_mode(unsigned int pin, int val)
+{
+	if (!pctl || pin >= pctl->chip->ngpio || val < 0)
+		return -EINVAL;
+	return mtk_pmx_set_mode(pctl->pctl_dev, pin, val);
+}
+EXPORT_SYMBOL(gpio_set_mode);
 int gpio_get_tristate_input(unsigned int pin)
 {
 	struct gpio_chip *chip;

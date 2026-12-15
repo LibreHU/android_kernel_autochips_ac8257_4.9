@@ -37,6 +37,113 @@
 #include <mtk_mcdi_api.h>
 
 #include <mtk_lp_dts.h>
+
+#include <linux/gpio.h>
+#include <linux/of.h>
+#include <linux/of_gpio.h>
+
+/*
+ * Jancar standby GPIOs, from the Jancar kernel (autochips-gpl-jancar, mtk_sleep.c): when the SoC
+ * enters suspend, the board GPIOs below are driven low, and GPIO150 tells the MCU that the SoC
+ * sleeps (low) or runs (high). On resume both go back high. The pins are the "ac8227l_pin_<N>"
+ * entries of the "mediatek,ac8227l-gpio-ioctl" DT node (also used by /dev/gpios_ioctl,
+ * drivers/misc/jancar).
+ *
+ * Same pins, values, order and call points (enter / finish) as the Jancar kernel. LibreHU changes:
+ * - each pin listed once (Jancar lists pins 10 and 45 twice);
+ * - pins missing from the DT are skipped (Jancar lists pin 8, which the UJC201 DT does not have:
+ *   gpiolib then prints "invalid GPIO" warnings with a backtrace at every suspend and resume);
+ * - DT lookups and gpio_request() done once, at the first suspend, with the node reference released
+ *   (Jancar repeats them at every suspend and resume and never releases the node);
+ * - a pin found in a function mode (not GPIO) is put back in that mode on resume, instead of
+ *   staying a GPIO driven high after the first suspend;
+ * - no debug banners in the kernel log.
+ * The GPIOs are requested at the first suspend, not at boot: requesting a GPIO switches its pin to
+ * GPIO mode, and pins 82 / 83 are the I2C0 pins (switched to GPIO mode by i2c-mtk during suspend).
+ */
+extern int gpio_get_mode(unsigned int pin);
+extern int gpio_set_mode(unsigned int pin, int val);
+
+#define JANCAR_SLEEP_MCU_PIN	150
+
+static const u8 jancar_sleep_pins[] = {
+	45, 101, 10, 169, 151, 82, 83, 174, 163, 164, 165, 166, 167, 172, 0, 8, 9, 11, 46,
+	JANCAR_SLEEP_MCU_PIN,	/* last entry: the MCU sleep signal */
+};
+#define JANCAR_SLEEP_NR		ARRAY_SIZE(jancar_sleep_pins)
+
+static struct {
+	int gpio;	/* gpiolib number, -1 when the pin is not in the DT */
+	s8 func_mode;	/* function mode to restore on resume, -1 when the pin was a GPIO */
+	s8 gpio_mode;
+} jancar_sleep_gpio[JANCAR_SLEEP_NR];
+static bool jancar_sleep_gpio_ready;
+
+static void jancar_sleep_gpio_init(void)
+{
+	struct device_node *np;
+	char name[24];
+	int i, gpio, before;
+
+	jancar_sleep_gpio_ready = true;
+	for (i = 0; i < JANCAR_SLEEP_NR; i++)
+		jancar_sleep_gpio[i].gpio = -1;
+	np = of_find_compatible_node(NULL, NULL, "mediatek,ac8227l-gpio-ioctl");
+	if (!np) {
+		pr_info("[SLP] no ac8227l-gpio-ioctl node, no standby GPIOs\n");
+		return;
+	}
+	for (i = 0; i < JANCAR_SLEEP_NR; i++) {
+		snprintf(name, sizeof(name), "ac8227l_pin_%u", jancar_sleep_pins[i]);
+		gpio = of_get_named_gpio(np, name, 0);
+		if (!gpio_is_valid(gpio))
+			continue;
+		before = gpio_get_mode(jancar_sleep_pins[i]);
+		/* -EBUSY: already owned (e.g. /dev/gpios_ioctl), driven anyway as Jancar does */
+		gpio_request(gpio, "jancar_standby");
+		jancar_sleep_gpio[i].gpio = gpio;
+		jancar_sleep_gpio[i].gpio_mode = gpio_get_mode(jancar_sleep_pins[i]);
+		jancar_sleep_gpio[i].func_mode = -1;
+		if (before >= 0 && before != jancar_sleep_gpio[i].gpio_mode) {
+			jancar_sleep_gpio[i].func_mode = before;
+			pr_info("[SLP] standby pin %u in mode %d, restored on resume\n",
+				jancar_sleep_pins[i], before);
+		}
+	}
+	of_node_put(np);
+}
+
+/* first: index of the first pin, nr: number of pins */
+static void jancar_sleep_gpio_set(int first, int nr, int value)
+{
+	int i;
+
+	for (i = first; i < first + nr; i++) {
+		if (jancar_sleep_gpio[i].gpio < 0)
+			continue;
+		if (!value && jancar_sleep_gpio[i].func_mode >= 0)
+			gpio_set_mode(jancar_sleep_pins[i], jancar_sleep_gpio[i].gpio_mode);
+		gpio_direction_output(jancar_sleep_gpio[i].gpio, value);
+		if (value && jancar_sleep_gpio[i].func_mode >= 0)
+			gpio_set_mode(jancar_sleep_pins[i], jancar_sleep_gpio[i].func_mode);
+	}
+}
+
+static void jancar_sleep_enter(void)
+{
+	if (!jancar_sleep_gpio_ready)
+		jancar_sleep_gpio_init();
+	jancar_sleep_gpio_set(0, JANCAR_SLEEP_NR - 1, 0);	/* board GPIOs low */
+	jancar_sleep_gpio_set(JANCAR_SLEEP_NR - 1, 1, 0);	/* MCU: SoC asleep */
+}
+
+static void jancar_sleep_finish(void)
+{
+	if (!jancar_sleep_gpio_ready)
+		return;
+	jancar_sleep_gpio_set(JANCAR_SLEEP_NR - 1, 1, 1);	/* MCU: SoC awake */
+	jancar_sleep_gpio_set(0, JANCAR_SLEEP_NR - 1, 1);	/* board GPIOs high */
+}
 static DEFINE_SPINLOCK(slp_lock);
 
 unsigned long slp_dp_cnt[NR_CPUS] = {0};
@@ -163,6 +270,8 @@ static int slp_suspend_ops_enter(suspend_state_t state)
 {
 	int ret = 0;
 
+	jancar_sleep_enter();
+
 #if SLP_SLEEP_DPIDLE_EN
 #if defined(CONFIG_MTK_SND_SOC_NEW_ARCH) \
 || defined(CONFIG_SND_SOC_MTK_SMART_PHONE)
@@ -259,6 +368,7 @@ static void slp_suspend_ops_finish(void)
 	/* legacy log */
 	pr_debug("[SLP] @@@@@@@@@@@@@@\tChip_pm_finish\t@@@@@@@@@@@@\n");
 #endif
+	jancar_sleep_finish();
 }
 
 static void slp_suspend_ops_end(void)
