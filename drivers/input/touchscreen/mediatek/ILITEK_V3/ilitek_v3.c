@@ -1258,7 +1258,11 @@ int ili_tddi_init(void)
 //#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 //	ilits->ws = wakeup_source_register("ili_wakelock");
 //#else
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
+	ilits->ws = wakeup_source_register("ili_wakelock");
+#else
 	ilits->ws = wakeup_source_register(ilits->dev, "ili_wakelock");
+#endif
 //#endif
 	if (!ilits->ws)
 		ILI_ERR("wakeup source request failed\n");
