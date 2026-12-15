@@ -282,13 +282,23 @@ void msdc_emmc_power(struct msdc_host *host, u32 on)
 void msdc_sd_power(struct msdc_host *host, u32 on)
 {
 #if !defined(CONFIG_MTK_MSDC_BRING_UP_BYPASS)
-	u32 card_on = on;
-
 	switch (host->id) {
 	case 1:
 		msdc_set_driving(host, &host->hw->driving);
 		msdc_set_tdsel(host, MSDC_TDRDSEL_3V, 0);
 		msdc_set_rdsel(host, MSDC_TDRDSEL_3V, 0);
+
+		/*
+		 * Jancar (stock UJC201 kernel and #72: msdc_sd_power only calls msdc_set_driving / tdsel / rdsel;
+		 * autochips-gpl-jancar: this block in #if 0): the SD card supplies, VMCH (card) and VMC (I/O), are
+		 * not switched here and the VMCH over-current interrupt is not used. They stay on, and are cut only
+		 * during suspend by mtk_spm_suspend.c (with vcamio / vcama / vcamd), which turns them back on at
+		 * resume: switching them here too would leave the regulator state and the PMIC registers apart.
+		 */
+#if 0
+	{
+		u32 card_on = on;
+
 		if (host->hw->flags & MSDC_SD_NEED_POWER)
 			card_on = 1;
 
@@ -316,6 +326,8 @@ void msdc_sd_power(struct msdc_host *host, u32 on)
 			MASK_VMC_VOSEL_CAL, SHIFT_VMC_VOSEL_CAL);
 		msdc_ldo_power(on, host->mmc->supply.vqmmc, VOL_3000,
 			&host->power_io);
+	}
+#endif
 
 		if (on)
 			msdc_set_sr(host, 0, 0, 0, 0, 0);
