@@ -1626,7 +1626,8 @@ static bool hx83102_chip_detect(void)
 		&& ((tmp_data[1] == 0x2a)
 		|| (tmp_data[1] == 0x2b)
 		|| (tmp_data[1] == 0x2d)
-		|| (tmp_data[1] == 0x2e))) {
+		|| (tmp_data[1] == 0x2e)
+		|| (tmp_data[1] == 0x29))) {
 			if (tmp_data[1] == 0x2a) {
 				strlcpy((*kp_private_ts)->chip_name,
 					HX_83102A_SERIES_PWON, 30);
@@ -1647,6 +1648,14 @@ static bool hx83102_chip_detect(void)
 				(*kp_ic_data)->ic_adc_num =
 					hx83102d_data_adc_num;
 				I("%s:detect IC HX83102D successfully\n",
+					__func__);
+			} else if (tmp_data[1] == 0x29) {
+				/* LibreHU: HX83102J, run as an HX83102E (same code in Himax 2.1.0.5) */
+				strlcpy((*kp_private_ts)->chip_name,
+					HX_83102J_SERIES_PWON, 30);
+				(*kp_ic_data)->ic_adc_num =
+					hx83102j_data_adc_num;
+				I("%s:detect IC HX83102J successfully\n",
 					__func__);
 			} else {
 				strlcpy((*kp_private_ts)->chip_name,
@@ -1671,7 +1680,7 @@ static bool hx83102_chip_detect(void)
 			} else  if (tmp_data[1] == 0x2d) {
 				himax_hx83102d_reg_re_init();
 				himax_hx83102d_func_re_init();
-			} else {/* 0x2e */
+			} else {/* 0x2e, 0x29 (HX83102J) */
 				himax_hx83102e_reg_re_init();
 				himax_hx83102e_func_re_init();
 			}
