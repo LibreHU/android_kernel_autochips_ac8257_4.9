@@ -655,6 +655,12 @@ static int ddp_pwm_power_off(enum DISP_MODULE_ENUM module, void *handle)
 	enum disp_pwm_id_t id = pwm_get_id_from_module(module);
 	int ret = -1;
 
+	/*
+	 * Jancar (stock UJC201 kernel and #72, autochips-gpl-jancar): PWM disabled before its clocks are cut.
+	 * It also clears g_pwm_en, so that the next disp_pwm_set_enabled(1) writes DISP_PWM_EN again: without
+	 * it, g_pwm_en stayed 1 across the power off and the enable was skipped at the next power on.
+	 */
+	disp_pwm_set_enabled(NULL, id, 0);
 	disp_pwm_backlight_status(id, false);
 
 	/* pwm ccf api */
