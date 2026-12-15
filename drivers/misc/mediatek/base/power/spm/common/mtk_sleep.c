@@ -270,8 +270,6 @@ static int slp_suspend_ops_enter(suspend_state_t state)
 {
 	int ret = 0;
 
-	jancar_sleep_enter();
-
 #if SLP_SLEEP_DPIDLE_EN
 #if defined(CONFIG_MTK_SND_SOC_NEW_ARCH) \
 || defined(CONFIG_SND_SOC_MTK_SMART_PHONE)
@@ -362,6 +360,13 @@ LEAVE_SLEEP:
 	return ret;
 }
 
+/* Jancar standby GPIOs first, then the MediaTek enter (see jancar_sleep_enter()) */
+static int slp_suspend_ops_enter_jancar(suspend_state_t state)
+{
+	jancar_sleep_enter();
+	return slp_suspend_ops_enter(state);
+}
+
 static void slp_suspend_ops_finish(void)
 {
 #if 0
@@ -383,7 +388,7 @@ static const struct platform_suspend_ops slp_suspend_ops = {
 	.valid = slp_suspend_ops_valid,
 	.begin = slp_suspend_ops_begin,
 	.prepare = slp_suspend_ops_prepare,
-	.enter = slp_suspend_ops_enter,
+	.enter = slp_suspend_ops_enter_jancar,
 	.finish = slp_suspend_ops_finish,
 	.end = slp_suspend_ops_end,
 };
