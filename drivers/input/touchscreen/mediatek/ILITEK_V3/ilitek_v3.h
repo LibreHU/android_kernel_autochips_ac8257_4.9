@@ -26,7 +26,9 @@
 #ifndef __ILITEK_V3_H
 #define __ILITEK_V3_H
 
+#ifndef CONFIG_FB
 #define CONFIG_FB
+#endif
 
 #include <linux/module.h>
 #include <linux/moduleparam.h>
