@@ -129,7 +129,7 @@ L'IRQ du tactile n'est pas une source de reveil. `mtk_tpd.sleep_on_blank=1` (lig
   | Synaptics TCM2 | 88 | Google Pixel `google-modules/touch/synaptics_touch` `syna_gtd` (GPL-2.0) | 93 % | 1 % : enregistrement TPD |
   | Jadard JD9366T | 148 | Samsung A04e `jdchipset` (JD9365T) ; protocole : Gitee `sklink/esp32-p4-c5-aibox` (Apache-2.0) | 87 % | 13 %, dont 6 % de test d'usine |
   | FocalTech FT8201 (V3.4) | 116 | `focaltech_touch_v3` (V3.0) | 84 % | 10 % : mise a jour FT8201AB et modes ; toucher complet |
-  | ILITEK V3 (3.0.12) | 196 | `ILITEK_V3` (3.0.3) | 70 % | 22 % |
+  | ILITEK V3 (3.0.12) | 221 | `rubikpi-ai/ilitek-driver` (V3 3.0.7.0.210930, GPL-2, avec `ilitek_v3_mtk.c`) ; notre `ILITEK_V3` 3.0.3 = 70 % | 76 % | 17 % : cascade, MSPI, stylet, tests |
   | Synaptics DSX | 237 | variante MediaTek de Coral `linux-imx` (`c13f50af`) + `kernel/msm` shamu 3.10 + `synaptics-dsx-v2.1` | 43 % | 37 %, presque tout en attributs de test F54 ; toucher complet |
   | Sitronix ST7123 | 247 | protocole espp (MIT) | 0 % | toucher : ~10 fonctions ; le reste (firmware, tests, gestes) n'est pas utile |
 - **Sitronix ST7123, protocole** (espp + stock `#72`) :
@@ -147,4 +147,7 @@ L'IRQ du tactile n'est pas une source de reveil. `mtk_tpd.sleep_on_blank=1` (lig
   | Rapport | protocole B (`ABS_MT_SLOT`, `ABS_MT_POSITION_X/Y`, `ABS_MT_TOUCH_MAJOR` = 1, `ABS_MT_PRESSURE` = 255) |
 
   Un pilote TPD minimal fait environ 300 lignes ; sans unite ST7123 connue, il ne serait teste qu'a la compilation.
+  Recoupement : [OpenCentauri/sitronix-i2c-touch](https://github.com/OpenCentauri/sitronix-i2c-touch) (GPL-2.0-only,
+  2026) a desassemble le meme pilote stock `sitronix_ts_*` (I2C 0x55) sur une autre machine et trouve la meme carte de
+  registres (`0x0009`, `0x0010`, `0x0014` + 7 octets, `0x00F0`, `0x00F4`, page `0x00FF`).
 - Calibration : rien a ajouter ; `pointercal*.xml` du stock ne concerne que les Goodix GT9xx (voir plus haut).
