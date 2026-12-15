@@ -23,6 +23,7 @@ la source Jancar est un peu plus ancienne que ces firmwares, le binaire stock fa
 | 11 | Cameras | `imgsensor/.../tp2850_yuv/` | recepteur AHD **TP9951** ; TP2850 a l'adresse 0x8A ou 0x88 |
 | 12 | Cameras | `imgsensor/src/ac8257/camera_hw/regulator/regulator.c` | surintensite des alimentations camera sans rapport AEE |
 | 13 | Tactile | voir [TOUCH.md](TOUCH.md) | Sitronix ST7123, Himax HX83102J, ILITEK 3.0.7 (pas dans le zip Jancar : ajoutes par LibreHU) |
+| 14 | Cameras | `imgsensor/.../tp2854_yuv/` | emplacement `tp2854_yuv` = recepteur AHD **TP2855** (4 voies), format des reglages Jancar |
 
 Chemins relatifs a `drivers/misc/mediatek/` sauf `i2c/`, `pinctrl/`, `mmc/`, `leds/`, `staging/` (sous `drivers/`)
 et `include/`.
@@ -147,12 +148,32 @@ pas reprendre sur `rc-4.19.325`.
 Une surintensite sur `vcama`, `vcamd` ou `vcamio` tue le processus camera et ecrit une ligne dans le journal noyau,
 sans rapport AEE (`aee_kernel_warning`), comme le stock. Corrige : le processus est cherche proprement (le code
 d'origine plantait le noyau si le processus camera avait deja quitte) et la reference `struct pid` est rendue.
-Les sequences d'alimentation des capteurs compiles (TP2850, TP2854, TP9963) etaient deja celles du stock.
+Les sequences d'alimentation des capteurs compiles (TP2850, TP2854 / TP2855, TP9963) etaient deja celles du stock.
+
+## 13. Cameras : TP2855 dans l'emplacement TP2854
+Dans la source Jancar et dans les noyaux stock de l'UJC201 (`#25`, `#72`), le fichier `tp2854_yuv_sensor.c` est en
+fait un pilote **TP2855** (fonctions `TP2855_*`, identifiant `0x2855`) branche sur l'entree `tp2854_yuv` de la liste
+des capteurs. Le HAL camera voit toujours `tp2854_yuv` ; c'est la puce a l'adresse I2C 0x88 qui doit repondre `0x2855`.
+Notre noyau avait le pilote TP2854 d'origine d'Autochips (identifiant `0x2854`) : sur une unite equipee d'un TP2855,
+cette camera ne marchait pas. Repris :
+- sequences de registres de Jancar (720p25, 720p30, 1080p25, 1080p30, puis sortie MIPI 4 voies), identiques au binaire
+  stock ;
+- format lu dans la MetaZone `0x101e2` (reglages Jancar : 0 = 720p25, 1 = 1080p25, 2 = 720p30, 3 = 1080p30) ;
+- MetaZone `0x1019d` mise a 0 quand un TP2855 repond (le pilote TP9963 la met a 1) ;
+- etat du signal des 4 voies (registre `0x01` = `0x7a`), luminosite, contraste, saturation et teinte par voie.
+
+Corrige : la taille 720p revient quand le format repasse de 1080p a 720p (le stock gardait 1080p jusqu'au
+redemarrage) ; la lecture de la MetaZone est toujours compilee (Jancar la soumettait a une variable de son
+environnement de build, sinon 720p30 force) ; fonctions `static`, lecture inutile du registre `0xf5` en 1080p retiree.
+Sur une unite avec un TP9963, rien ne change : la puce 0x2855 ne repond pas
+et le pilote TP9963 prend la main, comme avant.
+
+Le pilote TP9963 a aussi ete compare a la source Jancar : memes sequences de registres et meme sortie MIPI ; notre
+version (reconstruite depuis le binaire stock `#25`) correspond au stock, plus recent que la source. Rien a reprendre.
 
 ## Pas repris (a decider)
 - overlay `UJC201_64.dts` (partition `dtbo`) : on garde celui de la partition stock ;
 - FocalTech : `focaltech_touch_v3` (nous) ou `focaltech_touch` (Jancar) ;
-- TP2854 : version Jancar plus recente ;
 - detection de la marche arriere : `sdbc` (Jancar) ou `hdbc` (nous), a verifier sur l'unite ;
 - `mtk_tpd` : relance de la detection du tactile, deux approches qui marchent.
 
