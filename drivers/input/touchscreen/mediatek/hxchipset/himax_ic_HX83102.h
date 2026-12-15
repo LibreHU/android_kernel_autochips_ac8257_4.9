@@ -37,6 +37,7 @@
 #define hx83102e_data_df_tx          30
 #define hx83102e_data_adc_num        100
 #define hx83102e_notouch_frame            0
+#define hx83102j_data_adc_num        400 /* 200x2 */
 
 #if defined(HX_EXCP_RECOVERY)
 extern u8 HX_EXCP_RESET_ACTIVATE;

@@ -171,6 +171,8 @@ int drm_notifier_callback(struct notifier_block *self,
 #define HX_83102B_SERIES_PWON		"HX83102B"
 #define HX_83102D_SERIES_PWON		"HX83102D"
 #define HX_83102E_SERIES_PWON		"HX83102E"
+/* LibreHU: HX83102J (ID 0x29), same code path as HX83102E (Samsung A04e Himax 2.1.0.5) */
+#define HX_83102J_SERIES_PWON		"HX83102J"
 #define HX_83103A_SERIES_PWON		"HX83103A"
 #define HX_83106A_SERIES_PWON		"HX83106A"
 #define HX_83110A_SERIES_PWON		"HX83110A"
