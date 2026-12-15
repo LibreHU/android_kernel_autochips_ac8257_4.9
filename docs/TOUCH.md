@@ -116,4 +116,16 @@ L'IRQ du tactile n'est pas une source de reveil. `mtk_tpd.sleep_on_blank=1` (lig
   - Synaptics TouchComm v2 : `drivers/input/touchscreen/synaptics_tcm2` de
     [Halk56855/android_kernel_samsung_a045](https://github.com/Halk56855/android_kernel_samsung_a045).
 - Sitronix ST7123 : toujours aucune source ; le protocole de la puce est publie par Sitronix.
+- **Mesure sur le noyau stock `#72`** (celui de `prebuilt/kernel` de la branche `twrp` du depot device) : fonctions du
+  pilote stock retrouvees par leur nom dans la meilleure source publique (le contenu peut differer) :
+
+  | Puce | Pilote stock | Source publique | Fonctions trouvees | Code restant |
+  |---|---|---|---|---|
+  | Himax HX83102D / E / J | 226 fonctions | Samsung A04e `himax/` (avec `himax_ic_hx83102j`) | 95 % | 1 % : enregistrement TPD |
+  | Synaptics TCM2 | 88 | Samsung A045 `synaptics_tcm2` | 77 % | 8 % : `syna_cdev_*`, TPD, TouchComm |
+  | Jadard JD9366T | 148 | Samsung A04e `jdchipset` (JD9365T) | 87 % | 13 %, dont 6 % de test d'usine |
+  | FocalTech FT8201 (V3.4) | 116 | `focaltech_touch_v3` (V3.0) | 84 % | 10 % |
+  | ILITEK V3 (3.0.12) | 196 | `ILITEK_V3` (3.0.3) | 70 % | 22 % |
+  | Synaptics DSX | 237 | `synaptics-dsx-v2.1` | 24 % | 68 % |
+  | Sitronix ST7123 | 247 | aucune | 0 % | 100 % |
 - Calibration : rien a ajouter ; `pointercal*.xml` du stock ne concerne que les Goodix GT9xx (voir plus haut).
