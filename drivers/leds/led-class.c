@@ -80,7 +80,9 @@ static ssize_t max_brightness_show(struct device *dev,
 /*
  * Jancar (autochips-gpl-jancar, led-class.c / led-core.c / leds.h): adjustable limits of the LCD
  * backlight. A level 1..max_brightness asked by Android is mapped linearly to min..max (hardware
- * levels 0..255), max = 202 by default (about 79 %). The limits are saved in the MetaZone
+ * levels 0..255). Defaults: Jancar max 202 (about 79 %) and min 0; LibreHU max 255 (full
+ * brightness) and min 10, so that the lowest Android level still lights the panel (user request,
+ * 15/12/2026). The limits are saved in the MetaZone
  * (0x101D7 = 0x51525354 when set, 0x101D8 = max, 0x101D9 = min), so the values chosen on the stock
  * firmware stay. Writes keep the Jancar meaning (a percentage, inverted):
  *   min_brightness <p> -> max = 255 - p * 255 / 100    max_brightness <p> -> min = 255 - p * 255 / 100
@@ -100,8 +102,8 @@ static ssize_t max_brightness_show(struct device *dev,
 #define JANCAR_BL_MIN_INDEX	0x101D9
 #define JANCAR_BL_SET_MAGIC	0x51525354
 
-static unsigned int jancar_bl_max = 202;
-static unsigned int jancar_bl_min;
+static unsigned int jancar_bl_max = 255;
+static unsigned int jancar_bl_min = 10;
 static bool jancar_bl_loaded;
 
 static bool led_is_jancar_backlight(struct led_classdev *led_cdev)
