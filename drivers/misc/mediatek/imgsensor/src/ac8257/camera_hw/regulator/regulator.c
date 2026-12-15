@@ -54,17 +54,39 @@ struct REGULATOR_CTRL regulator_control[REGULATOR_TYPE_MAX_NUM] = {
 
 static struct REGULATOR reg_instance;
 
+/*
+ * Over-current interrupts of the camera LDOs (vcama, vcamd, vcamio of the PMIC): the camera process is killed.
+ * As the stock UJC201 kernel and #72 (and partly autochips-gpl-jancar): a kernel log line, no AEE warning
+ * (aee_kernel_warning() writes an exception report). LibreHU: the process is looked up safely; the stock code
+ * passed pid_task() straight to force_sig(), a NULL dereference once the camera process had exited, and
+ * leaked the struct pid reference of find_get_pid().
+ */
+static void imgsensor_oc_kill(int sig)
+{
+	struct pid *pid;
+	struct task_struct *task;
+
+	if (reg_instance.pid == -1)
+		return;
+	pid = find_get_pid(reg_instance.pid);
+	if (!pid)
+		return;
+	rcu_read_lock();
+	task = pid_task(pid, PIDTYPE_PID);
+	if (task)
+		force_sig(sig, task);
+	rcu_read_unlock();
+	put_pid(pid);
+}
+
 static void imgsensor_oc_handler1(void)
 {
 	pr_debug("[regulator]%s enter vcama oc %d\n",
 		__func__,
 		gimgsensor.status.oc);
 	gimgsensor.status.oc = 1;
-	aee_kernel_warning("Imgsensor OC", "Over current");
-	if (reg_instance.pid != -1)
-		force_sig(SIGTERM,
-				pid_task(find_get_pid(reg_instance.pid),
-						PIDTYPE_PID));
+	pr_err("Imgsensor OC (vcama), Over current\n");
+	imgsensor_oc_kill(SIGTERM);
 }
 static void imgsensor_oc_handler2(void)
 {
@@ -72,12 +94,8 @@ static void imgsensor_oc_handler2(void)
 		__func__,
 		gimgsensor.status.oc);
 	gimgsensor.status.oc = 1;
-	//aee_kernel_warning("Imgsensor OC", "Over current");
-	pr_err("Image OC, Over current");
-	if (reg_instance.pid != -1)
-		force_sig(SIGKILL,
-				pid_task(find_get_pid(reg_instance.pid),
-						PIDTYPE_PID));
+	pr_err("Imgsensor OC (vcamd), Over current\n");
+	imgsensor_oc_kill(SIGKILL);
 }
 static void imgsensor_oc_handler3(void)
 {
@@ -85,11 +103,8 @@ static void imgsensor_oc_handler3(void)
 		__func__,
 		gimgsensor.status.oc);
 	gimgsensor.status.oc = 1;
-	aee_kernel_warning("Imgsensor OC", "Over current");
-	if (reg_instance.pid != -1)
-		force_sig(SIGKILL,
-				pid_task(find_get_pid(reg_instance.pid),
-						PIDTYPE_PID));
+	pr_err("Imgsensor OC (vcamio), Over current\n");
+	imgsensor_oc_kill(SIGKILL);
 }
 
 
