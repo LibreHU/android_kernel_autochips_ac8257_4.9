@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) ILI Corporation. and/or its subsidiaries.
+ */
+
 /*
  * ILITEK Touch IC driver
  *
@@ -20,15 +24,15 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
-#ifndef __ILI9881X_FW_H
-#define __ILI9881X_FW_H
+#ifndef __ILITEK_V3_FW_H
+#define __ILITEK_V3_FW_H
 
 /* define names and paths for the variety of tp modules */
 #define DEF_INI_NAME_PATH		"/sdcard/mp.ini"
 #define DEF_FW_FILP_PATH		"/sdcard/ILITEK_FW"
 #define DEF_INI_REQUEST_PATH		"mp.ini"
 #define DEF_FW_REQUEST_PATH		"ILITEK_FW"
-/* LibreHU: no built-in firmware (the public tree carries one for another tablet, BOOT_FW_UPDATE is off) */
+/* LibreHU: no built-in firmware (the public tree carries one for another panel, BOOT_FW_UPDATE is off) */
 static unsigned char CTPM_FW_DEF[] = {
 	0xFF,
 };

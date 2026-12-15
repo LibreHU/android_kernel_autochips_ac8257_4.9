@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) ILI Corporation. and/or its subsidiaries.
+ */
+
 /*
  * ILITEK Touch IC driver
  *
@@ -20,7 +25,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
-#include "ili9881x.h"
+#include "ilitek_v3.h"
 #include "tpd.h"
 
 #define DTS_INT_GPIO	"touch,irq-gpio"
@@ -76,7 +81,6 @@ void ili_input_register(void)
 		input_set_abs_params(ilits->input, ABS_MT_TRACKING_ID, 0, MAX_TOUCH_NUM, 0, 0);
 	}
 
-#if 0
 	/* Gesture keys register */
 	input_set_capability(ilits->input, EV_KEY, KEY_POWER);
 	input_set_capability(ilits->input, EV_KEY, KEY_GESTURE_UP);
@@ -107,7 +111,6 @@ void ili_input_register(void)
 	__set_bit(KEY_GESTURE_Z, ilits->input->keybit);
 	__set_bit(KEY_GESTURE_C, ilits->input->keybit);
 	__set_bit(KEY_GESTURE_F, ilits->input->keybit);
-#endif
 }
 
 #if REGULATOR_POWER
@@ -253,16 +256,17 @@ static irqreturn_t ilitek_plat_isr_top_half(int irq, void *dev_id)
 		return IRQ_HANDLED;
 	}
 
-	ILI_DBG("report: %d, rst: %d, fw: %d, switch: %d, mp: %d, sleep: %d, esd: %d\n",
+	ILI_DBG("report: %d, rst: %d, fw: %d, switch: %d, mp: %d, sleep: %d, esd: %d, igr:%d\n",
 			ilits->report,
 			atomic_read(&ilits->tp_reset),
 			atomic_read(&ilits->fw_stat),
 			atomic_read(&ilits->tp_sw_mode),
 			atomic_read(&ilits->mp_stat),
 			atomic_read(&ilits->tp_sleep),
-			atomic_read(&ilits->esd_stat));
+			atomic_read(&ilits->esd_stat),
+			atomic_read(&ilits->ignore_report));
 
-	if (!ilits->report || atomic_read(&ilits->tp_reset) ||
+	if (!ilits->report || atomic_read(&ilits->tp_reset) ||  atomic_read(&ilits->ignore_report) ||
 		atomic_read(&ilits->fw_stat) || atomic_read(&ilits->tp_sw_mode) ||
 		atomic_read(&ilits->mp_stat) || atomic_read(&ilits->tp_sleep) ||
 		atomic_read(&ilits->esd_stat)) {
@@ -333,7 +337,7 @@ static void tpd_resume(struct device *h)
 
 static void tpd_suspend(struct device *h)
 {
-	if (ili_sleep_handler(TP_SUSPEND) < 0)
+	if (ili_sleep_handler(TP_DEEP_SLEEP) < 0)
 		ILI_ERR("TP suspend failed\n");
 }
 
@@ -369,20 +373,28 @@ static int ilitek_plat_probe(void)
 	if (ili_tddi_init() < 0) {
 		ILI_ERR("ILITEK Driver probe failed\n");
 		ili_irq_unregister();
+		ili_dev_remove(DISABLE);
 		return -ENODEV;
 	}
 	tpd_load_status = 1;
 	ilits->pm_suspend = false;
 	init_completion(&ilits->pm_completion);
 
-	ILI_INFO("ILITEK Driver loaded successfully!");
+#if CHARGER_NOTIFIER_CALLBACK
+#if KERNEL_VERSION(4, 1, 0) <= LINUX_VERSION_CODE
+	/* add_for_charger_start */
+	ilitek_plat_charger_init();
+	/* add_for_charger_end */
+#endif
+#endif
+	ILI_INFO("ILITEK Driver loaded successfully!#");
 	return 0;
 }
 
 static int ilitek_plat_remove(void)
 {
 	ILI_INFO("remove plat dev\n");
-	ili_dev_remove();
+	ili_dev_remove(ENABLE);
 	return 0;
 }
 
@@ -395,6 +407,13 @@ static const struct of_device_id tp_match_table[] = {
 	{.compatible = DTS_OF_NAME},
 	{},
 };
+
+#ifdef ROI
+struct ts_device_ops ilitek_ops = {
+    .chip_roi_rawdata = ili_knuckle_roi_rawdata,
+    .chip_roi_switch = ili_knuckle_roi_switch,
+};
+#endif
 
 static struct ilitek_hwif_info hwif = {
 	.bus_type = TDDI_INTERFACE,

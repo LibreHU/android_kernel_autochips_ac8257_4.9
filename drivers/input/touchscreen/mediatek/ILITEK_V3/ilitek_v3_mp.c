@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) ILI Corporation. and/or its subsidiaries.
+ */
+
 /*
  * ILITEK Touch IC driver
  *
@@ -20,7 +25,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
-#include "ili9881x.h"
+#include "ilitek_v3.h"
 
 #define VALUE			0
 #define RETRY_COUNT		3
@@ -47,6 +52,7 @@
 #define MAX_SECTION_NUM			100
 #define BENCHMARK_KEY_NAME		"benchmark_data"
 #define NODE_TYPE_KEY_NAME		"node type"
+#define PRECOMMAND_KEY_NAME		"_precommand"
 #define INI_ERR_OUT_OF_LINE		-1
 
 #define CMD_MUTUAL_DAC			0x1
@@ -89,6 +95,9 @@
 #define CMD_DOZE_P2P			0x32
 #define CMD_DOZE_RAW			0x33
 #define CMD_PIN_TEST			0x61
+#define CMD_FW_MP_PRE_CMD		0xF7
+#define CMD_FW_MP_PRE_SET_CMD		0xF8
+
 
 #define MP_DATA_PASS			0
 #define MP_DATA_FAIL			-1
@@ -161,7 +170,7 @@ struct mp_test_open_c {
 	s32 *dcl_cap;
 };
 
-struct open_test_para {
+static struct open_test_para {
 	int tvch;
 	int tvcl;
 	int gain;
@@ -169,7 +178,7 @@ struct open_test_para {
 	int cint;
 } open_para;
 
-struct shor_test_para {
+static struct shor_test_para {
 	int tvch;
 	int tvcl;
 	int variation;
@@ -201,7 +210,7 @@ static struct core_mp_test_data {
 	bool open_cap;
 	bool isLongV;
 	bool td_retry;
-	bool all_pass;
+	bool pre_cmd_sp;
 
 	int cdc_len;
 	int xch_len;
@@ -268,6 +277,7 @@ struct mp_test_items {
 	int max_min_mode;
 	int bch_mrk_frm_num;
 	int retry_cnt;
+	int pre_cmd_en;
 	u8  delay_time;
 	u8  test_int_pin;
 	u8  int_pulse_test;
@@ -349,7 +359,7 @@ static s32 **frm_buf;
 static s32 *key_buf;
 static s32 *frame1_cbk700, *frame1_cbk250, *frame1_cbk200;
 static s32 *cap_dac, *cap_raw;
-static int g_ini_items = 0;
+static int g_ini_items;
 static char csv_name[128] = {0};
 static char seq_item[MAX_SECTION_NUM][PARSER_MAX_KEY_NAME_LEN] = {{0}};
 
@@ -438,7 +448,7 @@ static void parser_ini_benchmark(s32 *max_ptr, s32 *min_ptr, int8_t type, char *
 	char benchmark_str[256] = {0};
 
 	/* format complete string from the name of section "_Benchmark_Data". */
-	snprintf(benchmark_str,sizeof(benchmark_str), "%s%s%s", desp, "_", bchmrk_name);
+	snprintf(benchmark_str, sizeof(benchmark_str), "%s%s%s", desp, "_", bchmrk_name);
 	ILI_DBG("benchmark_str = %s\n", benchmark_str);
 
 	for (i = 0; i < g_ini_items; i++) {
@@ -756,6 +766,11 @@ static int parser_get_ini_phy_data(char *data, int fsize)
 				ini_info[g_ini_items].key_name_len = strlen(NODE_TYPE_KEY_NAME);
 				strncpy(ini_info[g_ini_items].key_name, NODE_TYPE_KEY_NAME, (PARSER_MAX_KEY_NAME_LEN * sizeof(char)));
 				ini_info[g_ini_items].key_val_len = n;
+			} else if (strstr(ini_info[g_ini_items].section_name, PRECOMMAND_KEY_NAME) != NULL) {
+				isEqualSign = -1;
+				ini_info[g_ini_items].key_name_len = strlen(ini_info[g_ini_items].section_name);
+				strncpy(ini_info[g_ini_items].key_name, ini_info[g_ini_items].section_name, (PARSER_MAX_KEY_NAME_LEN * sizeof(char)));
+				ini_info[g_ini_items].key_val_len = n;
 			} else {
 				continue;
 			}
@@ -848,7 +863,7 @@ static int ilitek_tddi_mp_ini_parser(const char *path)
 
 	if (f != NULL) {
 		old_fs = get_fs();
-		set_fs(get_ds());
+		set_fs(KERNEL_DS);
 		vfs_read(f, tmp, fsize, &pos);
 		set_fs(old_fs);
 		tmp[fsize] = 0x0;
@@ -888,6 +903,66 @@ out:
 		release_firmware(ini);
 
 	return ret;
+}
+
+static int parser_ini_precmd(char *desp, u8 *buf)
+{
+
+	int i = 0, cmdlen = 0;
+	u8 cmdnum = 0;
+	u8 cmd[16] = {0};
+	char precmd_str[128] = {0};
+
+	/* format complete string from the name of section "_Benchmark_Data". */
+	snprintf(precmd_str, sizeof(precmd_str), "%s_precommand", desp);
+	ILI_INFO("precmd = %s\n", precmd_str);
+
+	for (i = 0; i < g_ini_items; i++) {
+		if ((ipio_strcmp(ini_info[i].section_name, precmd_str) != 0))
+			continue;
+
+		if (parser_get_u8_array(ini_info[i].key_value, cmd, 16, 11) < 0)
+			return -1;
+		cmdnum++;
+
+		buf[0] = CMD_FW_MP_PRE_SET_CMD;
+		buf[1] = cmdnum;
+		strncpy(buf + 2 + ((cmdnum - 1) * 11), cmd, 11);
+
+	}
+	cmdlen = 2 + cmdnum * 11;
+
+	return cmdlen;
+}
+
+static int precommd(u8 *cmd, int cmdlen, u8 *precmd, int precmdlen, u8 *rdata, u32 rlen, bool spi_irq, bool i2c_irq)
+{
+	u8 buf[2] = {0};
+
+	buf[0] = CMD_FW_MP_PRE_CMD;
+	buf[1] = 0x1;
+
+	if (ilits->wrapper(buf, 2, NULL, 0, OFF, OFF) < 0) {
+		ILI_ERR("Failed precommand cmd\n");
+		return -EMP_CMD;
+	}
+
+	mdelay(1);
+
+	if (ilits->wrapper(cmd, cmdlen, NULL, 0, OFF, OFF) < 0) {
+		ILI_ERR("Failed to get cdc data\n");
+		return -EMP_GET_CDC;
+	}
+
+	mdelay(1);
+
+	if (ilits->wrapper(precmd, precmdlen, rdata, rlen, spi_irq, i2c_irq) < 0) {
+		ILI_ERR("Failed to get cdc data\n");
+		return -EMP_GET_CDC;
+	}
+
+	return 0;
+
 }
 
 static void run_pixel_test(int index)
@@ -1331,7 +1406,7 @@ static s32 open_c_formula(int inCap1DAC, int inCap1Raw, int accuracy)
 
 	if ((inCbk_step == 0) || (inCint == 0)) {
 		if (id == ILI9881_CHIP) {
-			if ((type == ILI_N) || (type == ILI_O)){
+			if ((type == ILI_N) || (type == ILI_O)) {
 				inCbk_step = 32;
 				inCint = 70;
 			}
@@ -1343,20 +1418,25 @@ static s32 open_c_formula(int inCap1DAC, int inCap1Raw, int accuracy)
 				inCbk_step = 42;
 				inCint = 69;
 			}
-		} else if (id == ILI7807_CHIP){
+		} else if (id == ILI7807_CHIP) {
 			if (type == ILI_Q) {
 				inCbk_step = 28;
-				inCint= 70;
+				inCint = 70;
 			} else if (type == ILI_S) {
 				inCbk_step = 38;
-				inCint= 66;
+				inCint = 66;
 				inVbk = 42;
 				inVdrv = inVdrv / 10;
 				inGain = inGain / 10;
 
 			} else if (type == ILI_V) {
-				inCbk_step = 28;
-				inCint= 70;
+				inCbk_step = 42;
+				inCint = 69;
+			}
+		} else if (id == ILI9883_CHIP) {
+			if (type == ILI_A) {
+				inCbk_step = 42;
+				inCint = 70;
 			}
 		}
 	}
@@ -1393,7 +1473,7 @@ static void allnode_open_cdc_result(int index, int *buf, int *dac, int *raw)
 	}
 }
 
-static int codeToOhm(s32* ohm, s32* Code, u16 *v_tdf, u16 *h_tdf)
+static int codeToOhm(s32 *ohm, s32 *Code, u16 *v_tdf, u16 *h_tdf)
 {
 	u16 id = core_mp.chip_id;
 	u8 type = core_mp.chip_type;
@@ -1422,30 +1502,35 @@ static int codeToOhm(s32* ohm, s32* Code, u16 *v_tdf, u16 *h_tdf)
 
 	if ((inCint == 0) ||  (inRinternal == 0)) {
 		if (id == ILI9881_CHIP) {
-			if ((type == ILI_N) || (type == ILI_O)){
+			if ((type == ILI_N) || (type == ILI_O)) {
 				inRinternal = 1915;
 				inCint = 70;
 			}
 		} else if (id == ILI9882_CHIP) {
 			if (type == ILI_N) {
-				inRinternal = 1354;
+				inRinternal = 2000;
 				inCint = 70;
 			} else if (type == ILI_H) {
-				inRinternal = 1354;
+				inRinternal = 2000;
 				inCint = 69;
 			}
-		} else if (id == ILI7807_CHIP){
+		} else if (id == ILI7807_CHIP) {
 			if (type == ILI_Q) {
 				inRinternal = 1500;
-				inCint= 70;
+				inCint = 70;
 			} else if (type == ILI_S) {
 				inRinternal = 1500;
-				inCint= 66;
+				inCint = 66;
 				inTVCH = inTVCH/10;
 				inTVCL = inTVCL/10;
 			} else if (type == ILI_V) {
-				inRinternal = 1500;
-				inCint= 70;
+				inRinternal = 2000;
+				inCint = 69;
+			}
+		}  else if (id == ILI9883_CHIP) {
+			if (type == ILI_A) {
+				inRinternal = 2000;
+				inCint = 70;
 			}
 		}
 	}
@@ -1649,11 +1734,12 @@ static int mp_cdc_init_cmd_common(u8 *cmd, int len, int index)
 	return ret;
 }
 
-static int allnode_open_cdc_data(int mode, int *buf)
+static int allnode_open_cdc_data(int mode, int *buf, int index)
 {
-	int i = 0, ret = 0, len = 0;
+	int i = 0, ret = 0, len = 0, precmd_len = 0;
 	int inDACp = 0, inDACn = 0;
 	u8 cmd[15] = {0};
+	u8 precmd[256] = {0};
 	u8 *ori = NULL;
 	char str[128] = {0};
 	char *key[] = {"open dac", "open raw1", "open raw2", "open raw3",
@@ -1668,6 +1754,18 @@ static int allnode_open_cdc_data(int mode, int *buf)
 		ILI_ERR("Length is invalid\n");
 		ret = -EMP_INVAL;
 		goto out;
+	}
+
+	/*Pre-Command Init*/
+	if (tItems[index].pre_cmd_en) {
+		memset(precmd, 0xFF, sizeof(precmd));
+		precmd_len = parser_ini_precmd(tItems[index].desp, precmd);
+
+		ili_dump_data(precmd, 16, precmd_len, 0, "PreCommand");
+
+		/*ini file no pre-command, disable precommand*/
+		if (precmd_len < 13)
+			tItems[index].pre_cmd_en = DISABLE;
 	}
 
 	/* CDC init. Read command from ini file */
@@ -1690,11 +1788,36 @@ static int allnode_open_cdc_data(int mode, int *buf)
 	}
 
 	/* Get original frame(cdc) data */
-	if (ilits->wrapper(cmd, core_mp.cdc_len, ori, len, ON, ON) < 0) {
-		ILI_ERR("Failed to get cdc data\n");
-		ret = -EMP_GET_CDC;
-		goto out;
+#if (ENGINEER_FLOW)
+	if (!ilits->eng_flow) {
+		if (tItems[index].pre_cmd_en) {
+			if (precommd(cmd, core_mp.cdc_len, precmd, precmd_len, ori, len, ON, ON) < 0)
+				goto out;
+		} else {
+			if (ilits->wrapper(cmd, core_mp.cdc_len, ori, len, ON, ON) < 0) {
+				ILI_ERR("Failed to get cdc data\n");
+				ret = -EMP_GET_CDC;
+				goto out;
+			}
+		}
+	} else {
+		msleep(200);
+		if (ilits->wrapper(cmd, core_mp.cdc_len, ori, len, OFF, OFF) < 0) {
+			ILI_ERR("Failed to get cdc data\n");
+		}
 	}
+#else
+	if (tItems[index].pre_cmd_en) {
+		if (precommd(cmd, core_mp.cdc_len, precmd, precmd_len, ori, len, ON, ON) < 0)
+			goto out;
+	} else {
+		if (ilits->wrapper(cmd, core_mp.cdc_len, ori, len, ON, ON) < 0) {
+			ILI_ERR("Failed to get cdc data\n");
+			ret = -EMP_GET_CDC;
+			goto out;
+		}
+	}
+#endif
 
 	ili_dump_data(ori, 8, len, 0, "Open SP CDC original");
 
@@ -1737,8 +1860,9 @@ out:
 
 static int allnode_peak_to_peak_cdc_data(int index)
 {
-	int i, k, ret = 0, len = 0, rd_frame_num = 1, cmd_len = 0;
+	int i, k, ret = 0, len = 0, rd_frame_num = 1, cmd_len = 0, precmd_len = 0;
 	u8 cmd[15] = {0};
+	u8 precmd[256] = {0};
 	u8 *ori = NULL;
 
 	/* Multipling by 2 is due to the 16 bit in each node */
@@ -1773,14 +1897,26 @@ static int allnode_peak_to_peak_cdc_data(int index)
 			ret = -EMP_NOMEM;
 			goto out;
 		}
-		for (i = 0 ; i < tItems[index].bch_mrk_frm_num ; i++) {
-			frm_buf[i] = (s32*)kzalloc(core_mp.frame_len * sizeof(s32), GFP_KERNEL);
+		for (i = 0; i < tItems[index].bch_mrk_frm_num; i++) {
+			frm_buf[i] = (s32 *)kzalloc(core_mp.frame_len * sizeof(s32), GFP_KERNEL);
 			if (ERR_ALLOC_MEM(frm_buf)) {
 				ILI_ERR("Failed to allocate frm_buf[%d] mem (%ld)\n", i, PTR_ERR(frm_buf));
 				ret = -EMP_NOMEM;
 				goto out;
 			}
 		}
+	}
+
+	/*Pre-Command Init*/
+	if (tItems[index].pre_cmd_en) {
+		memset(precmd, 0xFF, sizeof(precmd));
+		precmd_len = parser_ini_precmd(tItems[index].desp, precmd);
+
+		ili_dump_data(precmd, 16, precmd_len, 0, "PreCommand");
+
+		/*ini file no pre-command, disable precommand*/
+		if (precmd_len < 13)
+			tItems[index].pre_cmd_en = DISABLE;
 	}
 
 	/* CDC init */
@@ -1799,11 +1935,38 @@ static int allnode_peak_to_peak_cdc_data(int index)
 			cmd_len = 0;
 		memset(ori, 0, len);
 		/* Get original frame(cdc) data */
-		if (ilits->wrapper(cmd, cmd_len, ori, len, ON, ON) < 0) {
-			ILI_ERR("Failed to get cdc data\n");
-			ret = -EMP_GET_CDC;
-			goto out;
+#if (ENGINEER_FLOW)
+		if (!ilits->eng_flow) {
+			if (tItems[index].pre_cmd_en) {
+				if (precommd(cmd, cmd_len, precmd, precmd_len, ori, len, ON, ON) < 0) {
+					goto out;
+				}
+			} else {
+				if (ilits->wrapper(cmd, cmd_len, ori, len, ON, ON) < 0) {
+					ILI_ERR("Failed to get cdc data\n");
+					ret = -EMP_GET_CDC;
+					goto out;
+				}
+			}
+		} else {
+			msleep(200);
+			if (ilits->wrapper(cmd, cmd_len, ori, len, OFF, OFF) < 0) {
+				ILI_ERR("Failed to get cdc data\n");
+			}
 		}
+#else
+		if (tItems[index].pre_cmd_en) {
+			if (precommd(cmd, cmd_len, precmd, precmd_len, ori, len, ON, ON) < 0) {
+				goto out;
+			}
+		} else {
+			if (ilits->wrapper(cmd, cmd_len, ori, len, ON, ON) < 0) {
+				ILI_ERR("Failed to get cdc data\n");
+				ret = -EMP_GET_CDC;
+				goto out;
+			}
+		}
+#endif
 
 		ili_dump_data(ori, 8, len, 0, "Mutual CDC original");
 
@@ -1838,9 +2001,10 @@ out:
 
 static int allnode_mutual_cdc_data(int index)
 {
-	int i, ret = 0, len = 0;
+	int i, ret = 0, len = 0, precmd_len = 0;
 	int inDACp = 0, inDACn = 0;
 	u8 cmd[15] = {0};
+	u8 precmd[256] = {0};
 	u8 *ori = NULL;
 
 	/* Multipling by 2 is due to the 16 bit in each node */
@@ -1852,6 +2016,18 @@ static int allnode_mutual_cdc_data(int index)
 		ILI_ERR("Length is invalid\n");
 		ret = -EMP_INVAL;
 		goto out;
+	}
+
+	/*Pre-Command Init*/
+	if (tItems[index].pre_cmd_en) {
+		memset(precmd, 0xFF, sizeof(precmd));
+		precmd_len = parser_ini_precmd(tItems[index].desp, precmd);
+
+		ili_dump_data(precmd, 16, precmd_len, 0, "PreCommand");
+
+		/*ini file no pre-command, disable precommand*/
+		if (precmd_len < 13)
+			tItems[index].pre_cmd_en = DISABLE;
 	}
 
 	memset(cmd, 0xFF, sizeof(cmd));
@@ -1874,11 +2050,36 @@ static int allnode_mutual_cdc_data(int index)
 	}
 
 	/* Get original frame(cdc) data */
-	if (ilits->wrapper(cmd, core_mp.cdc_len, ori, len, ON, ON) < 0) {
-		ILI_ERR("Failed to get cdc data\n");
-		ret = -EMP_GET_CDC;
-		goto out;
+#if (ENGINEER_FLOW)
+	if (!ilits->eng_flow) {
+		if (tItems[index].pre_cmd_en) {
+			if (precommd(cmd, core_mp.cdc_len, precmd, precmd_len, ori, len, ON, ON) < 0)
+				goto out;
+		} else {
+			if (ilits->wrapper(cmd, core_mp.cdc_len, ori, len, ON, ON) < 0) {
+				ILI_ERR("Failed to get cdc data\n");
+				ret = -EMP_GET_CDC;
+				goto out;
+			}
+		}
+	} else {
+		msleep(200);
+		if (ilits->wrapper(cmd, core_mp.cdc_len, ori, len, OFF, OFF) < 0) {
+			ILI_ERR("Failed to get cdc data\n");
+		}
 	}
+#else
+	if (tItems[index].pre_cmd_en) {
+		if (precommd(cmd, core_mp.cdc_len, precmd, precmd_len, ori, len, ON, ON) < 0)
+			goto out;
+	} else {
+		if (ilits->wrapper(cmd, core_mp.cdc_len, ori, len, ON, ON) < 0) {
+			ILI_ERR("Failed to get cdc data\n");
+			ret = -EMP_GET_CDC;
+			goto out;
+		}
+	}
+#endif
 
 	ili_dump_data(ori, 8, len, 0, "Mutual CDC original");
 
@@ -2333,7 +2534,7 @@ static int  peak_to_peak_test(int index)
 	}
 
 	if (tItems[index].spec_option == BENCHMARK) {
-		for ( i = 0 ; i < tItems[index].bch_mrk_frm_num ; i++ ) {
+		for (i = 0; i < tItems[index].bch_mrk_frm_num; i++) {
 			if (tItems[index].bch_mrk_multi)
 				snprintf(benchmark_str, sizeof(benchmark_str), "%s%d", BENCHMARK_KEY_NAME, i+1);
 			else
@@ -2358,7 +2559,7 @@ static int  peak_to_peak_test(int index)
 		ILI_ERR("Failed to initialise CDC data, %d\n", ret);
 		goto out;
 	}
-	for (i = 0; i < tItems[index].bch_mrk_frm_num; i++){
+	for (i = 0; i < tItems[index].bch_mrk_frm_num; i++) {
 		for (j = 0; j < core_mp.frame_len; j++)
 			tItems[index].buf[i * core_mp.frame_len + j] = frm_buf[i][j];
 
@@ -2492,22 +2693,22 @@ static int open_test_sp(int index)
 	}
 
 	for (i = 0; i < tItems[index].frame_count; i++) {
-		ret = allnode_open_cdc_data(0, open[i].dac);
+		ret = allnode_open_cdc_data(0, open[i].dac, index);
 		if (ret < 0) {
 			ILI_ERR("Failed to get Open SP DAC data, %d\n", ret);
 			goto out;
 		}
-		ret = allnode_open_cdc_data(1, open[i].tdf_700);
+		ret = allnode_open_cdc_data(1, open[i].tdf_700, index);
 		if (ret < 0) {
 			ILI_ERR("Failed to get Open SP Raw1 data, %d\n", ret);
 			goto out;
 		}
-		ret = allnode_open_cdc_data(2, open[i].tdf_250);
+		ret = allnode_open_cdc_data(2, open[i].tdf_250, index);
 		if (ret < 0) {
 			ILI_ERR("Failed to get Open SP Raw2 data, %d\n", ret);
 			goto out;
 		}
-		ret = allnode_open_cdc_data(3, open[i].tdf_200);
+		ret = allnode_open_cdc_data(3, open[i].tdf_200, index);
 		if (ret < 0) {
 			ILI_ERR("Failed to get Open SP Raw3 data, %d\n", ret);
 			goto out;
@@ -2675,7 +2876,7 @@ static int open_test_cap(int index)
 		}
 	}
 
-	ILI_INFO("gain = %d, tvch = %d, tvcl = %d, cbk_step = %d, cint = %d\n", open_para.gain, open_para.tvch, open_para.tvcl, open_para.cbk_step, open_para.cint );
+	ILI_INFO("gain = %d, tvch = %d, tvcl = %d, cbk_step = %d, cint = %d\n", open_para.gain, open_para.tvch, open_para.tvcl, open_para.cbk_step, open_para.cint);
 	for (i = 0; i < tItems[index].frame_count; i++) {
 		open[i].cap_dac = kcalloc(core_mp.frame_len, sizeof(s32), GFP_KERNEL);
 		open[i].cap_raw = kcalloc(core_mp.frame_len, sizeof(s32), GFP_KERNEL);
@@ -2683,12 +2884,12 @@ static int open_test_cap(int index)
 	}
 
 	for (i = 0; i < tItems[index].frame_count; i++) {
-		ret = allnode_open_cdc_data(4, open[i].cap_dac);
+		ret = allnode_open_cdc_data(4, open[i].cap_dac, index);
 		if (ret < 0) {
 			ILI_ERR("Failed to get Open CAP DAC data, %d\n", ret);
 			goto out;
 		}
-		ret = allnode_open_cdc_data(5, open[i].cap_raw);
+		ret = allnode_open_cdc_data(5, open[i].cap_raw, index);
 		if (ret < 0) {
 			ILI_ERR("Failed to get Open CAP RAW data, %d\n", ret);
 			goto out;
@@ -3029,7 +3230,7 @@ out:
 		kfree(frm_buf);
 		frm_buf = NULL;
 	}
-	if ( core_mp.all_pass == true ){
+	if (ilits->eng_flow == true) {
 		test_result = MP_DATA_PASS;
 	}
 	tItems[index].item_result = test_result;
@@ -3259,7 +3460,7 @@ static int mp_show_result(bool lcm_on)
 		core_mp.final_result = MP_DATA_FAIL;
 		ret = MP_DATA_FAIL;
 
-		if(core_mp.lost_parameter){
+		if (core_mp.lost_parameter) {
 			ret_fail_name = NULL;
 			ret_fail_name = NORMAL_CSV_WARNING_NAME;
 			ILI_ERR("WARNING! OPEN or SHORT parameter not found in ini file!!\n");
@@ -3351,7 +3552,7 @@ static void ilitek_tddi_mp_init_item(void)
 	core_mp.final_result = MP_DATA_FAIL;
 	core_mp.lost_benchmark = false;
 	core_mp.lost_parameter = false;
-	core_mp.all_pass = false;
+	core_mp.pre_cmd_sp = false;
 
 	ILI_INFO("============== TP & Panel info ================\n");
 	ILI_INFO("Driver version = %s\n", DRIVER_VERSION);
@@ -3400,6 +3601,7 @@ static void ilitek_tddi_mp_init_item(void)
 		tItems[i].delay_time = 0;
 		tItems[i].test_int_pin = 0;
 		tItems[i].int_pulse_test = 0;
+		tItems[i].pre_cmd_en = DISABLE;
 
 		if (tItems[i].catalog == MUTUAL_TEST) {
 			tItems[i].do_test = mutual_test;
@@ -3433,6 +3635,34 @@ static void ilitek_tddi_mp_init_item(void)
 		tItems[i].result = kmalloc(16, GFP_KERNEL);
 		snprintf(tItems[i].result, 16, "%s", "FAIL");
 	}
+}
+
+static void ilitek_tddi_fw_mp_precmd_support(void)
+{
+	int ret = 0;
+	u8 cmd[2] = {0};
+	u8 buftmp[3] = {0};
+
+	core_mp.pre_cmd_sp = false;
+
+	if (core_mp.core_ver < CORE_VER_1600) {
+		ILI_INFO("FW no support MP pre command\n");
+		core_mp.pre_cmd_sp = false;
+		return;
+	}
+
+	cmd[0] = CMD_FW_MP_PRE_CMD;
+	cmd[1] = 0x02;
+
+	ret = ilits->wrapper(cmd, 2, buftmp, 3, ON, ON);
+	if (ret < 0)
+		ILI_ERR("check FW pre command failed\n");
+
+	if (buftmp[2] == 0xAA)
+		core_mp.pre_cmd_sp = true;
+
+	ILI_INFO("FW support MP Pre-Command : %s\n", core_mp.pre_cmd_sp ? "ENABLE" : "DISABLE");
+
 }
 
 static void mp_p2p_td_retry_after_ra_fail(int p2p_td)
@@ -3483,6 +3713,11 @@ static void mp_test_run(int index)
 
 	if (tItems[i].goldenmode && (tItems[i].spec_option != tItems[i].goldenmode))
 		core_mp.lost_benchmark = true;
+
+	if (core_mp.pre_cmd_sp) {
+		parser_get_int_data(tItems[i].desp, "precommand", str, sizeof(str));
+		tItems[i].pre_cmd_en = ili_katoi(str);
+	}
 
 	/* Get pin test delay time */
 	if (tItems[i].catalog == PIN_TEST) {
@@ -3701,42 +3936,6 @@ static int mp_sort_item(bool lcm_on)
 	return 0;
 }
 
-static void ilitek_tddi_mp_all_pass_check(void)
-{
-	int ret = 0, retry = 5;
-	u8 cmd[1] = {0xFD};
-	u8 temp[3] = {0};
-	
-	ilits->wait_int_timeout = 20;
-	do {
-		ret = ilits->wrapper(cmd, 1, temp, 3, ON, OFF);
-		if (ret < 0) {
-			ILI_ERR("Write MP All Pass command failed\n");
-			core_mp.all_pass = false;
-		} else {
-			if (temp[0] == 0xFD)
-				break;
-		}
-	} while (--retry >= 0);
-	ilits->wait_int_timeout = MP_INT_TIMEOUT;
-	if (retry <= 0) {
-		ILI_ERR("MP All Pass command failed, normal mode\n");
-		core_mp.all_pass = false;
-		return;
-	}
-
-	if ( temp[2] == ili_calc_packet_checksum(temp, sizeof(temp) - 1) && 
-		temp[0] == 0xFD && temp[1] == 0x02) {			//0xFD:back door command header, 0x02:Normal mode
-			core_mp.all_pass = true;
-			ILI_ERR("MP mode check: Back door mode, MP All Pass\n");
-	} else {
-		core_mp.all_pass = false;				//0xFD:back door command header, 0x01:Normal mode
-		ILI_ERR("MP mode check: Normal mode \n");
-	}
-
-	
-}
-
 int ili_mp_test_main(char *apk, bool lcm_on)
 {
 	int i, ret = 0;
@@ -3748,7 +3947,7 @@ int ili_mp_test_main(char *apk, bool lcm_on)
 		goto out;
 	}
 
-	if (ini_info == NULL ) {
+	if (ini_info == NULL) {
 		ini_info = (struct ini_file_data *)vmalloc(sizeof(struct ini_file_data) * PARSER_MAX_KEY_NUM);
 		if (ERR_ALLOC_MEM(ini_info)) {
 			ILI_ERR("Failed to malloc ini_info\n");
@@ -3759,8 +3958,7 @@ int ili_mp_test_main(char *apk, bool lcm_on)
 
 	ilitek_tddi_mp_init_item();
 
-	ilitek_tddi_mp_all_pass_check();
-
+	ilitek_tddi_fw_mp_precmd_support();
 
 	ret = ilitek_tddi_mp_ini_parser(ilits->md_ini_path);
 	if (ret < 0) {
@@ -3802,6 +4000,8 @@ int ili_mp_test_main(char *apk, bool lcm_on)
 
 	for (i = 0; i < ri.count; i++)
 		mp_test_run(ri.index[i]);
+
+	ILI_INFO("Test item end\n");
 
 	ret = mp_show_result(lcm_on);
 
