@@ -437,6 +437,14 @@ static unsigned long lowmem_scan(struct shrinker *s, struct shrink_control *sc)
 		struct task_struct *p;
 		short oom_score_adj;
 
+		/* mtk begin */
+		//if(tsk->comm){
+			if((strstr(tsk->comm,"jancar.services") != NULL)){
+				lowmem_print(1,"mtk_lowmemorykiller jump kill 'jancar.services' :full' \n");
+				continue;
+			}
+		//}
+		/*mtk end */
 		if (tsk->flags & PF_KTHREAD)
 			continue;
 

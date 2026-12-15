@@ -201,11 +201,25 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 	{
 		SENSOR_DRVNAME_TP2850_YUV,
 		{
-			{RST, Vol_Low, 5},
-			{RST, Vol_High, 5}
+			{PDN, Vol_Low, 0},
+			{RST, Vol_Low, 0},
+			{PDN, Vol_High, 0},
+			{RST, Vol_High, 10}
 		},
 	},
 #endif
+#if defined(TP9963_YUV)
+        {
+                SENSOR_DRVNAME_TP9963_YUV,
+                {
+					{PDN, Vol_Low, 0},
+					{AVDD, Vol_Low, 0},
+					{PDN, Vol_High, 0},
+					{AVDD, Vol_High, 10}
+                },
+        },
+#endif
+
 #if defined(RN6864M_YUV)
 	{
 		SENSOR_DRVNAME_RN6864M_YUV,
@@ -222,11 +236,7 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 		SENSOR_DRVNAME_N4_YUV,
 		{
 			{SensorMCLK, Vol_High, 1},
-#ifdef BUILD_JAC_BSP
-//			{DOVDD, Vol_1800, 50},//3.3V and 1.2V all controled by this Vol,so must add delay time
-#else
 			{DOVDD, Vol_1800, 50},//3.3V and 1.2V all controled by this Vol,so must add delay time
-#endif
 			{RST, Vol_Low, 10},
 			{RST, Vol_High, 10},
 			{RST, Vol_Low, 10}
@@ -242,6 +252,7 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 			{RST, Vol_Low, 10},
 			{RST, Vol_High, 10},
 			{RST, Vol_Low, 10}
+
 		},
 	},
 #endif
@@ -251,17 +262,10 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 		{
 			{PDN, Vol_Low, 0},
 			{RST, Vol_Low, 0},
-#ifdef BUILD_JAC_BSP
 			/*{AVDD, Vol_2800, 0},*/
-			//{DOVDD, Vol_1800, 0},
+			/*{DOVDD, Vol_1800, 0},*/
 			/*{DVDD, Vol_1100, 0},*/
 			/*{AFVDD, Vol_2800, 1},*/
-#else
-			{AVDD, Vol_2800, 0},
-			{DOVDD, Vol_1800, 0},
-			{DVDD, Vol_1100, 0},
-			{AFVDD, Vol_2800, 1},
-#endif
 			{SensorMCLK, Vol_High, 1},
 			{PDN, Vol_High, 0},
 			{RST, Vol_High, 10}
@@ -290,17 +294,10 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 		{
 			{PDN, Vol_Low, 0},
 			{RST, Vol_Low, 0},
-#ifdef BUILD_JAC_BSP
-//			{AVDD, Vol_2800, 0},
-//			{DOVDD, Vol_1800, 0},
-//			{DVDD, Vol_1100, 0},
-
-#else
-			{AVDD, Vol_2800, 0},
+			/*{AVDD, Vol_2800, 0},
 			{DOVDD, Vol_1800, 0},
 			{DVDD, Vol_1100, 0},
-#endif
-			{AFVDD, Vol_2800, 1},
+			{AFVDD, Vol_2800, 1},*/
 			{SensorMCLK, Vol_High, 1},
 			{PDN, Vol_High, 0},
 			{RST, Vol_High, 10}
@@ -314,15 +311,9 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 			{PDN, Vol_Low, 0},
 			{RST, Vol_Low, 0},
 			{AFVDD, Vol_2800, 1},
-#ifdef BUILD_JAC_BSP
-			//{AVDD, Vol_2800, 1},
-			//{DVDD, Vol_1000, 1},
-			//{DOVDD, Vol_1800, 1},
-#else
 			{AVDD, Vol_2800, 1},
 			{DVDD, Vol_1000, 1},
 			{DOVDD, Vol_1800, 1},
-#endif
 			{SensorMCLK, Vol_High, 2},
 			{RST, Vol_High, 0},
 			{PDN, Vol_High, 10}

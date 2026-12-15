@@ -2587,7 +2587,9 @@ void DSI_set_cmdq_V2(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 	unsigned long goto_addr, mask_para, set_para;
 	struct DSI_T0_INS t0;
 	struct DSI_T2_INS t2;
-
+	static int force_gen = 0;
+	if((count == 1) && (cmd == 0x7A) && (para_list[0] == 0xc1))
+		force_gen = 1;
 	memset(&t0, 0, sizeof(struct DSI_T0_INS));
 	memset(&t2, 0, sizeof(struct DSI_T2_INS));
 	if (module == DISP_MODULE_DSI0)
@@ -2607,7 +2609,7 @@ void DSI_set_cmdq_V2(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 		vm_data = DSI_VM_CMD_REG[d]->data;
 		DSI_READREG32(struct DSI_VM_CMD_CON_REG *,
 			&vm_cmdq, &DSI_REG[d]->DSI_VM_CMD_CON);
-		if (cmd < 0xB0) {
+		if ((cmd < 0xB0) && (force_gen == 0)){
 			if (count > 1) {
 				vm_cmdq.LONG_PKT = 1;
 				vm_cmdq.CM_DATA_ID = DSI_DCS_LONG_PACKET_ID;
@@ -2707,7 +2709,7 @@ void DSI_set_cmdq_V2(enum DISP_MODULE_ENUM module, struct cmdqRecStruct *cmdq,
 		}
 	} else { /* cmd mode */
 		dsi_wait_not_busy(module, cmdq);
-		if (cmd < 0xB0) {
+		if ((cmd < 0xB0) && (force_gen == 0)){
 			struct DSI_CMDQ *cmdq_reg;
 
 			cmdq_reg = DSI_CMDQ_REG[d]->data;

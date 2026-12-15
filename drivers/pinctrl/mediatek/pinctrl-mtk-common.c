@@ -1751,6 +1751,46 @@ static ssize_t mtk_gpio_show_pin(struct device *dev,
 
 #if defined(CONFIG_PINCTRL_MTK_NO_UPSTREAM)
 #define PULL_DELAY 50 /* in ms */
+
+int gpio_get_mode(unsigned int pin)
+{
+	struct gpio_chip *chip;
+
+	if (!pctl) {
+		pr_err("[gpio_dump_regs]error: pinctrl does not exist\n");
+		return -EINVAL;
+	}
+
+	chip = pctl->chip;
+
+	if (pin > chip->ngpio - 1)
+		return -EINVAL;
+
+	return mtk_pinmux_get(chip, pin);
+}
+EXPORT_SYMBOL(gpio_get_mode);
+
+
+int gpio_set_mode(unsigned int pin, int val)
+{
+	struct gpio_chip *chip;
+
+	if (!pctl) {
+		pr_err("[gpio_dump_regs]error: pinctrl does not exist\n");
+		return -EINVAL;
+	}
+
+	chip = pctl->chip;
+
+	if (pin > chip->ngpio - 1)
+		return -EINVAL;
+
+	mtk_pmx_set_mode(pctl->pctl_dev, pin, val);
+
+	return 0;
+}
+EXPORT_SYMBOL(gpio_set_mode);
+
 int gpio_get_tristate_input(unsigned int pin)
 {
 	struct gpio_chip *chip;

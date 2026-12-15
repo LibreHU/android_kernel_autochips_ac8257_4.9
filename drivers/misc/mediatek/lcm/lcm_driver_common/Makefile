@@ -17,6 +17,12 @@
 #
 ccflags-y += -D$(shell echo $(CONFIG_ARCH_MTK_PROJECT) | tr a-z A-Z)
 
+
+ifeq ($(JANCAR_BRORD_COMMON),yes)
+ccflags-y += -DJANCAR_BOARD_COMMON
+endif
+
+
 obj-y += lcm_driver_common.o
 
 ccflags-$(CONFIG_MTK_LCM) += -I$(srctree)/drivers/misc/mediatek/lcm/inc

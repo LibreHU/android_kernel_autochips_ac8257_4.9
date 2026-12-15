@@ -128,6 +128,7 @@
 #define IMX499_SENSOR_ID                        0x0499
 #define RN6752M_SENSOR_ID                       0x0501
 #define TP2850_SENSOR_ID                        0x2850
+#define TP9963_SENSOR_ID                        0x2863
 #define RN6864M_SENSOR_ID                       0x0510
 #define N4_SENSOR_ID                    	    0xB000
 #define N6_SENSOR_ID                    	    0xD300
@@ -349,6 +350,7 @@
 #define SENSOR_DRVNAME_IMX499_MIPI_RAW          "imx499_mipi_raw"
 #define SENSOR_DRVNAME_RN6752M_YUV              "rn6752m_yuv"
 #define SENSOR_DRVNAME_TP2850_YUV               "tp2850_yuv"
+#define SENSOR_DRVNAME_TP9963_YUV               "tp9963_yuv"
 #define SENSOR_DRVNAME_RN6864M_YUV              "rn6864m_yuv"
 #define SENSOR_DRVNAME_N4_YUV	                "n4_yuv"
 #define SENSOR_DRVNAME_N6_YUV	                "n6_yuv"

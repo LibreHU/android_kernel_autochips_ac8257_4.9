@@ -56,12 +56,12 @@
 
 /****************************   Modify end    *******************************************/
 #define LOG_DBG(format, args...)    pr_debug(PFX " %s " format, __FUNCTION__, ##args)
-#define LOG_INF(format, args...)    pr_info(PFX " %s " format, __FUNCTION__, ##args)
+#define LOG_INF(format, args...)    pr_err(PFX " %s " format, __FUNCTION__, ##args)
 #define LOG_ERR(format, args...)    pr_err(PFX " %s " format, __FUNCTION__, ##args)
 
 #define METAZONE_AHD_FORMAT_DEFAULT             0x10045
 
-static kal_uint16 tp2850_i2c_write_id = 0x88;
+static kal_uint16 tp2850_i2c_write_id = 0x8A;
 static int tp2850_i2c_speed = 400;
 static VIDEO_FORMAT source_format = FORMAT_MAX;
 kal_uint32 TP2850_isp_master_clock;
@@ -73,6 +73,7 @@ static kal_uint32 input_source_fps = TP2850_FPS_30;
 
 MSDK_SENSOR_CONFIG_STRUCT TP2850SensorConfigData;
 
+extern void TP9951_sensor_init(unsigned char format);
 
 static kal_uint16 TP2850_read_cmos_sensor(kal_uint32 addr)
 {
@@ -847,24 +848,28 @@ static VIDEO_FORMAT _TP2850_Format_Detect(void)
 	return format;
 }
 
-
+static uint32_t Jac_sensorId;
 static UINT32 TP2850_GetSensorID(uint32_t *sensorId)
 {
 	int retry = 3;
 	do {
 		*sensorId = ((TP2850_read_cmos_sensor(0xfe) << 8) | TP2850_read_cmos_sensor(0xff));
 		LOG_INF("sensor id = 0x%x\n", *sensorId);
-		if (*sensorId == SENSOR_ID) {
+		if (*sensorId == SENSOR_ID || *sensorId == SENSOR_ID_9951) {
 			break;
 		}
 		retry--;
 	} while (retry > 0);
 
-	if (*sensorId != SENSOR_ID) {
+    //LOG_INF("only print force sensor id = 0x%x", SENSOR_ID);
+    //*sensorId = SENSOR_ID;
+	if (*sensorId != SENSOR_ID && *sensorId != SENSOR_ID_9951) {
 		*sensorId = SENSOR_ID_ERROR;
+		Jac_sensorId = SENSOR_ID_ERROR;
 		return ERROR_SENSOR_CONNECT_FAIL;
 	}
-
+	Jac_sensorId = *sensorId;
+	*sensorId = SENSOR_ID;
 	return ERROR_NONE;
 }
 
@@ -919,7 +924,7 @@ SIGNAL_STATUS TP2850_SignalStatus_Get(void)
 	SIGNAL_STATUS signal_status = SIGNAL_IDLE;
 
 	value = TP2850_read_cmos_sensor(0x01);
-	if ((value & 0x80) == 0x00 ) {
+	if (value == 0x7a ) {
 		signal_status = SIGNAL_READY;
 	} else {
 		signal_status = SIGNAL_LOST;
@@ -1002,7 +1007,7 @@ UINT32 TP2850Open(void)
 		LOG_ERR("TP2850 YUV read sensor id failed\n");
 		return ERROR_SENSOR_CONNECT_FAIL;
 	}
-#if 0
+#if 1
 	if (MZ_SUCCESS != MetaZone_Read(METAZONE_AHD_FORMAT_DEFAULT, &value)) {
 		LOG_ERR("TP2850 YUV metazone read fail\n");
 	} else {
@@ -1013,16 +1018,27 @@ UINT32 TP2850Open(void)
 		source_format = value;
 		TP2850_Param_Set(source_format);
 	} else {
-		TP2850_Sensor_PreInit();
-		mdelay(100);
-		source_format = TP2850_Format_Detect();
+		if(Jac_sensorId == SENSOR_ID)
+		{
+			TP2850_Sensor_PreInit();
+			mdelay(100);
+			source_format = TP2850_Format_Detect();
+		}
 	}
-
 	if (FORMAT_MAX != source_format) {
-		TP2850_Sensor_Init(source_format);
-		TP2850_Hvlock_Detect();
+		if(Jac_sensorId == SENSOR_ID_9951)
+		{
+			TP9951_sensor_init(source_format);
+			TP2850_Hvlock_Detect();
+		}
+		else
+		{
+			TP2850_Sensor_Init(source_format);
+			TP2850_Hvlock_Detect();
+			TP2850_Clk_Enable();
+		}
 	}
-	TP2850_Clk_Enable();
+	
 	LOG_INF("Leave\n");
 	return ERROR_NONE;
 }
@@ -1234,15 +1250,15 @@ UINT32 TP2850FeatureControl(MSDK_SENSOR_FEATURE_ENUM FeatureId,
 		break;
 	case SENSOR_FEATURE_SET_BRIGHTNESS_VALUE:
 		LOG_INF("brigntness value is %llu .\n", *(feature_data + 1));
-		TP2850_write_cmos_sensor(0x10, *(feature_data + 1) >> 1);//default is 0, -64~63
+		TP2850_write_cmos_sensor(0x10, *(feature_data + 1));//default is 0, -64~63
 		break;
 	case SENSOR_FEATURE_SET_CONTRAST_VALUE:
 		LOG_INF("contrast value is %llu .\n", *(feature_data + 1));
-		TP2850_write_cmos_sensor(0x11, *(feature_data + 1) >> 1);//default is 64, 0~127
+		TP2850_write_cmos_sensor(0x11, *(feature_data + 1));//default is 64, 0~127
 		break;
 	case SENSOR_FEATURE_SET_SATURATION_VALUE:
 		LOG_INF("saturation value is %llu .\n", *(feature_data + 1));
-		TP2850_write_cmos_sensor(0x12, *(feature_data + 1) >> 1);//default is 64, 0~127
+		TP2850_write_cmos_sensor(0x12, *(feature_data + 1));//default is 64, 0~127
 		break;
 	case SENSOR_FEATURE_SET_HUE_VALUE:
 		LOG_INF("hue value is %llu .\n", *(feature_data + 1));

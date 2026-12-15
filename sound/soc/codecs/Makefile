@@ -3,11 +3,6 @@ subdir-ccflags-y += -Werror -I$(srctree)/drivers/misc/mediatek/include
 ifeq ($(CONFIG_MTK_AUXADC),y)
 ccflags-y += -I$(srctree)/drivers/misc/mediatek/auxadc/
 endif
-
-ifeq ($(CONFIG_ARCH_MTK_PROJECT), "ac8257_jac")
-ccflags-y += -DBUILD_JAC_BSP
-endif
-
 snd-soc-88pm860x-objs := 88pm860x-codec.o
 snd-soc-ab8500-codec-objs := ab8500-codec.o
 snd-soc-ac97-objs := ac97.o
@@ -228,12 +223,9 @@ snd-soc-wm9712-objs := wm9712.o
 snd-soc-wm9713-objs := wm9713.o
 snd-soc-wm-hubs-objs := wm_hubs.o
 snd-soc-rt5509-objs := rt5509.o rt5509-regmap.o rt5509-calib.o
-
 ifneq ($(CONFIG_ARCH_MTK_PROJECT), "ac8257_evb")
-ifneq ($(CONFIG_ARCH_MTK_PROJECT), "ac8257_jac")
-ccflags-y +=	-DUSE_TDA7729
-snd-soc-tda7729-objs := tda7729.o
-endif
+#ccflags-y +=	-DUSE_TDA7729
+#snd-soc-tda7729-objs := tda7729.o
 endif
 
 # Amp
@@ -461,11 +453,8 @@ obj-$(CONFIG_SND_SOC_WM9713)	+= snd-soc-wm9713.o
 obj-$(CONFIG_SND_SOC_WM_ADSP)	+= snd-soc-wm-adsp.o
 obj-$(CONFIG_SND_SOC_WM_HUBS)	+= snd-soc-wm-hubs.o
 obj-$(CONFIG_SND_SOC_MT2701)	+= mt2712-codec.o
-
 ifneq ($(CONFIG_ARCH_MTK_PROJECT), "ac8257_evb")
-ifneq ($(CONFIG_ARCH_MTK_PROJECT), "ac8257_jac")
-obj-$(CONFIG_SND_SOC) += snd-soc-tda7729.o
-endif
+#obj-$(CONFIG_SND_SOC) += snd-soc-tda7729.o
 endif
 
 # Amp

@@ -72,7 +72,7 @@ config ATC_METAZONE
 
 config ATC_ARM2_LOG_BUFFER
 	bool "Autochips Arm2 Log buffer manage driver."
-	default y
+	default n
 	help
 	  Say Y for supporting arm2 log buffer
 endmenu

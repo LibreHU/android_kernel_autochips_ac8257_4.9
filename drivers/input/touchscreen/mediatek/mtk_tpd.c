@@ -138,6 +138,7 @@ void tpd_get_dts_info(void)
 	} else {
 		TPD_DMESG("can't find touch compatible custom node\n");
 	}
+	of_node_put(node1);
 }
 
 static DEFINE_MUTEX(tpd_set_gpio_mutex);
@@ -145,25 +146,26 @@ void tpd_gpio_as_int(int pin)
 {
 	mutex_lock(&tpd_set_gpio_mutex);
 	TPD_DEBUG("[tpd]tpd_gpio_as_int\n");
-	if (pin == 1)
+	if (pin == 1 && !IS_ERR_OR_NULL(pinctrl1)
+		&& !IS_ERR_OR_NULL(eint_as_int))
 		pinctrl_select_state(pinctrl1, eint_as_int);
 	mutex_unlock(&tpd_set_gpio_mutex);
 }
 
 void tpd_gpio_output(int pin, int level)
 {
+	struct pinctrl_state *state = NULL;
+
 	mutex_lock(&tpd_set_gpio_mutex);
 	TPD_DEBUG("tpd_gpio_output pin = %d, level = %d\n", pin, level);
-	if (pin == 1) {
-		if (level)
-			pinctrl_select_state(pinctrl1, eint_output1);
+	if (!IS_ERR_OR_NULL(pinctrl1)) {
+		if (pin == 1)
+			state = level ? eint_output1 : eint_output0;
 		else
-			pinctrl_select_state(pinctrl1, eint_output0);
-	} else {
-			if (level)
-				pinctrl_select_state(pinctrl1, rst_output1);
-			else
-				pinctrl_select_state(pinctrl1, rst_output0);
+			state = level ? rst_output1 : rst_output0;
+
+		if (!IS_ERR_OR_NULL(state))
+			pinctrl_select_state(pinctrl1, state);
 	}
 	mutex_unlock(&tpd_set_gpio_mutex);
 }
@@ -500,6 +502,8 @@ int tpd_driver_remove(struct tpd_driver_t *tpd_drv)
 		return -1;
 	for (i = 0; i < TP_DRV_MAX_COUNT; i++) {
 		/* find it */
+		if (!tpd_driver_list[i].tpd_device_name)
+			continue;
 		if (strcmp(tpd_driver_list[i].tpd_device_name,
 				tpd_drv->tpd_device_name) == 0) {
 			memset(&tpd_driver_list[i], 0,
@@ -534,7 +538,9 @@ static int tpd_probe(struct platform_device *pdev)
 
 	if (misc_register(&tpd_misc_device))
 		pr_info("mtk_tpd: tpd_misc_device register failed\n");
-	tpd_get_gpio_info(pdev);
+	if (tpd_get_gpio_info(pdev))
+		TPD_DMESG("mtk_tpd: get pinctrl info failed\n");
+
 	tpd = kmalloc(sizeof(struct tpd_device), GFP_KERNEL);
 	if (tpd == NULL)
 		return -ENOMEM;
@@ -544,6 +550,7 @@ static int tpd_probe(struct platform_device *pdev)
 	tpd->dev = input_allocate_device();
 	if (tpd->dev == NULL) {
 		kfree(tpd);
+		tpd = NULL;
 		return -ENOMEM;
 	}
 	/* TPD_RES_X = simple_strtoul(LCM_WIDTH, NULL, 0); */

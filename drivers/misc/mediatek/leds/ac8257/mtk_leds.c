@@ -909,7 +909,7 @@ void mt_ac8x_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 	/* spin_lock_irqsave(&leds_lock, flags); */
 
 #ifdef CONFIG_MTK_AAL_SUPPORT
-	if (led_data->level != level) {
+	//if (led_data->level != level) {
 		led_data->level = level;
 		if (strcmp(led_data->cust.name, "lcd-backlight") != 0) {
 			LEDS_DEBUG("Set NLED directly %d at time %lu\n",
@@ -934,10 +934,10 @@ void mt_ac8x_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 							    - 1) * level +
 							   127) / 255);
 		}
-	}
+	//}
 #else
 	/* do something only when level is changed */
-	if (led_data->level != level) {
+	//if (led_data->level != level) {
 		led_data->level = level;
 		if (strcmp(led_data->cust.name, "lcd-backlight") != 0) {
 			LEDS_DEBUG("Set NLED directly %d at time %lu\n",
@@ -964,7 +964,7 @@ void mt_ac8x_led_set(struct led_classdev *led_cdev, enum led_brightness level)
 			else
 				mt_ac8x_led_set_cust(&led_data->cust, level);
 		}
-	}
+	//}
 	/* spin_unlock_irqrestore(&leds_lock, flags); */
 #endif
 /* if(0!=aee_kernel_Powerkey_is_press()) */

@@ -291,7 +291,7 @@ void msdc_sd_power(struct msdc_host *host, u32 on)
 		msdc_set_rdsel(host, MSDC_TDRDSEL_3V, 0);
 		if (host->hw->flags & MSDC_SD_NEED_POWER)
 			card_on = 1;
-
+#if 0
 		/* Disable VMCH OC */
 		if (!card_on)
 			pmic_enable_interrupt(INT_VMCH_OC, 0, "sdcard");
@@ -316,7 +316,7 @@ void msdc_sd_power(struct msdc_host *host, u32 on)
 			MASK_VMC_VOSEL_CAL, SHIFT_VMC_VOSEL_CAL);
 		msdc_ldo_power(on, host->mmc->supply.vqmmc, VOL_3000,
 			&host->power_io);
-
+#endif
 		if (on)
 			msdc_set_sr(host, 0, 0, 0, 0, 0);
 		break;

@@ -263,7 +263,7 @@ Function:
 Output:
 	Refresh rate or error code
 *******************************************************/
-static u8 gtp_get_refresh_rate(void)
+static int gtp_get_refresh_rate(void)
 {
 	int ret;
 
@@ -293,7 +293,10 @@ static ssize_t store_refresh_rate(struct device *dev, struct device_attribute *a
 {
 	unsigned long rate;
 
-	gtp_set_refresh_rate(kstrtoul(buf, 16, &rate));
+	if (kstrtoul(buf, 16, &rate))
+		return -EINVAL;
+
+	gtp_set_refresh_rate(rate);
 	return size;
 }
 
@@ -480,7 +483,7 @@ static ssize_t gt91xx_config_write_proc(struct file *file, const char *buffer, s
 
     /**********************************************/
 	/* for store special format cmd  */
-	if (copy_from_user(temp, buffer, sizeof(temp))) {
+	if (copy_from_user(temp, buffer, min_t(size_t, count, sizeof(temp) - 1))) {
 		GTP_ERROR("copy from user fail 2");
 		return -EFAULT;
 	}
@@ -1356,8 +1359,12 @@ static s32 tpd_i2c_probe(struct i2c_client *client, const struct i2c_device_id *
 
 #endif
 
-	tpd_irq_registration();
-	//enable_irq(touch_irq);
+	ret = tpd_irq_registration();
+	if (ret) {
+		GTP_ERROR("request irq failed, ret=%d", ret);
+		kthread_stop(thread);
+		goto out;
+	}
 #ifdef TPD_PROXIMITY
 	/* obj_ps.self = cm3623_obj; */
 	obj_ps.polling = 0;	/* 0--interrupt mode;1--polling mode; */
@@ -1416,7 +1423,7 @@ static int tpd_i2c_remove(struct i2c_client *client)
 	destroy_workqueue(gtp_esd_check_workqueue);
 #endif
 
-#if GTP_ESD_PROTECT
+#ifdef GTP_CHARGER_DETECT
 	destroy_workqueue(gtp_charger_check_workqueue);
 #endif
 	gpio_free(tpd_rst_gpio_number);

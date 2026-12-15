@@ -18,6 +18,7 @@
 #include <asm/page.h>
 #include <asm/pgtable.h>
 #include "internal.h"
+#include "metazone.h"
 
 void __attribute__((weak)) arch_report_meminfo(struct seq_file *m)
 {
@@ -48,6 +49,7 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
 	unsigned long committed;
 	long cached;
 	long available;
+	unsigned int raminfo;
 	unsigned long pages[NR_LRU_LISTS];
 	int lru;
 
@@ -64,6 +66,31 @@ static int meminfo_proc_show(struct seq_file *m, void *v)
 		pages[lru] = global_node_page_state(NR_LRU_BASE + lru);
 
 	available = si_mem_available();
+
+	MetaZone_Read(0x101E3, &raminfo);
+	// raminfo's unit is GiB,
+	if (raminfo > 0 && raminfo <= 12) {
+		// 1024^2 = 1048576
+		i.totalram = (raminfo << 20) >> (PAGE_SHIFT - 10);
+	} else {
+		// 格式化RAM大小数值 例如 954612 改为 1 * 1024 * 1024
+		// i.totalram左移(PAGE_SHIFT - 10)后才是KiB
+		unsigned long totalramKiB = i.totalram << (PAGE_SHIFT - 10);
+		// 仅处理大于512MiB的值
+		if (totalramKiB > (512 << 10)) {
+			unsigned long GigaBytes = 1;
+			unsigned int SHIFT = 20; // GiB左移20后得到KiB
+			unsigned long KiloBytes;
+			while((KiloBytes = GigaBytes << SHIFT) < totalramKiB) {
+				GigaBytes += 1;
+				// if (GigaBytes == 1024) {
+					// GigaBytes = 1;
+					// SHIFT += 10;
+				// }
+			}
+			i.totalram = KiloBytes >> (PAGE_SHIFT - 10);
+		}
+	}
 
 	show_val_kb(m, "MemTotal:       ", i.totalram);
 	show_val_kb(m, "MemFree:        ", i.freeram);

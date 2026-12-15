@@ -593,16 +593,16 @@ int imgsensor_set_driver(struct IMGSENSOR_SENSOR *psensor)
 		return -EIO;
 	}
 
-    /* for avm seperate channel, use atccamhalserver, so need search sub & main2
+    /* for avm seperate channel, use camhal3lite, so need search sub & main2
     this will affect ahd backcar time when first time start ahd backcar */
-	if ((!strcmp(cam_server_name, "atccamhalserver")) && (IMGSENSOR_SENSOR_IDX_MAIN == psensor_inst->sensor_idx)) {
+	if ((!strcmp(cam_server_name, "camhal3lite")) && (IMGSENSOR_SENSOR_IDX_MAIN == psensor_inst->sensor_idx)) {
 		pr_info("%s just search sub and main2\n", cam_server_name);
 		return -EIO;
 	}
 
-	if (((strcmp(cam_server_name, "atccamhalserver")) && (strcmp(cam_server_name, "camerahalserver"))) &&
-		(IMGSENSOR_SENSOR_IDX_MAIN == psensor_inst->sensor_idx)) {
-		pr_info("%s just search sub and main2\n", cam_server_name);
+	if (((strcmp(cam_server_name, "camhal3lite")) && (strcmp(cam_server_name, "camerahalserver"))) &&
+		(IMGSENSOR_SENSOR_IDX_MAIN2 != psensor_inst->sensor_idx)) {
+		pr_info("%s just search main2\n", cam_server_name);
 		return -EIO;
 	}
 #endif

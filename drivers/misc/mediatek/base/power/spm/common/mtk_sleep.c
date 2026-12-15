@@ -37,6 +37,17 @@
 #include <mtk_mcdi_api.h>
 
 #include <mtk_lp_dts.h>
+
+#include <linux/gpio.h>
+#include <linux/of_gpio.h>
+#include <linux/fs.h>
+#include <linux/proc_fs.h>
+
+#define OF_GET_NAMED_GPIO150   "ac8227l_pin_150"
+#define OF_GET_NAMED_GPIO   "ac8227l_pin_"
+
+static struct device_node *gpio_ioctl_node = NULL;
+
 static DEFINE_SPINLOCK(slp_lock);
 
 unsigned long slp_dp_cnt[NR_CPUS] = {0};
@@ -70,6 +81,10 @@ static int slp_suspend_ops_begin(suspend_state_t state)
 
 static int slp_suspend_ops_prepare(void)
 {
+	/* legacy log */
+	pr_info("@@@@@@@@@@@@@@@@@@@@\n");
+	pr_info("Chip_pm_prepare\n");
+	pr_info("@@@@@@@@@@@@@@@@@@@@\n");
 #if 0
 	/* legacy log */
 	pr_debug("[SLP] @@@@@@@@@@@@@@@@\tChip_pm_prepare\t@@@@@@@@@@@@@@@@\n");
@@ -159,6 +174,61 @@ spm_get_is_infra_pdn(void)
 	return false;
 }
 
+static void jancar_set_gpio(int value)
+{
+	int i = 0;
+	int status = 0;
+	int gpio_num[] = {45,101,10,169,151,82,83,174,163,164,165,166,167,172,0,8,9,10,11,45,46};
+	/*int gpio_num[] = {\
+		46,47,19,17,14,16,13,15,27,28,\
+		26,25,48,49,168,166,170,164,165,\
+		167,163,169,200,201,202,203,107,\
+		108,109,110,111,112,161,162,0,1,\
+		2,3,4,5,6,7,9,10,11,81,82,83,84,\
+		101,50,51,42,151,171,172,173,174,43,45,\
+		};*/
+	int gpio_pin_ctrl = 0;
+	char buffer[32] = {0};
+
+	for(i=0; i < sizeof(gpio_num)/sizeof(int);i++)
+	{
+		snprintf(buffer, 32, "ac8227l_pin_%d", gpio_num[i]);
+		//pr_info("[jancar]OF_GET_NAMED_GPIO:%s \n", buffer);
+
+		gpio_ioctl_node = of_find_compatible_node(NULL, NULL, "mediatek,ac8227l-gpio-ioctl");
+		if(gpio_ioctl_node)
+		{
+			gpio_pin_ctrl = of_get_named_gpio(gpio_ioctl_node, buffer, 0);
+			gpio_request(gpio_pin_ctrl, "ac8227l_pin_ioctl");
+			gpio_direction_output(gpio_pin_ctrl, value);
+			status = gpio_get_value(gpio_pin_ctrl);
+			pr_info("gpio_get_value gpio_num:%d value=%d \n", gpio_num[i], status);
+		}
+	}
+}
+
+static void enter_suspend_status_to_MCU(int value)
+{
+	int gpio_pin_ctrl = 0;
+	int value1 = 0;
+
+	pr_info("config gpio150 status to MCU detect.\n");
+	gpio_ioctl_node = of_find_compatible_node(NULL, NULL, "mediatek,ac8227l-gpio-ioctl");
+	if(gpio_ioctl_node)
+	{
+		gpio_pin_ctrl = of_get_named_gpio(gpio_ioctl_node, OF_GET_NAMED_GPIO150, 0);
+		gpio_request(gpio_pin_ctrl, "ac8227l_pin_ioctl");
+		//pr_info("config gpio150 status is HIGH, gpio_pin_ctrl = %d.\n", gpio_pin_ctrl);
+		gpio_direction_output(gpio_pin_ctrl, value);
+		value1 = gpio_get_value(gpio_pin_ctrl);
+		pr_info("gpio_get_value status = %d.\n", value);
+		//while(gpio_pin_ctrl--);
+		//gpio_direction_output(gpio_pin_ctrl, 1);
+		//value = gpio_get_value(gpio_pin_ctrl);
+		//slp_notice("gpio_get_value status = %d.\n", value);
+	}
+}
+
 static int slp_suspend_ops_enter(suspend_state_t state)
 {
 	int ret = 0;
@@ -167,6 +237,16 @@ static int slp_suspend_ops_enter(suspend_state_t state)
 #if defined(CONFIG_MTK_SND_SOC_NEW_ARCH) \
 || defined(CONFIG_SND_SOC_MTK_SMART_PHONE)
 	int fm_radio_is_playing = 0;
+#if 1
+	// set GPIO is default when enter suspend.
+	jancar_set_gpio(0);
+
+	// config gpio150 status to MCU detect.
+	enter_suspend_status_to_MCU(0);
+#endif
+	pr_info("@@@@@@@@@@@@@@@@@@@@\n");
+	pr_info("Chip_pm_enter \n");
+	pr_info("@@@@@@@@@@@@@@@@@@@@\n");
 
 	if (ConditionEnterSuspend() == true)
 		fm_radio_is_playing = 0;
@@ -259,6 +339,8 @@ static void slp_suspend_ops_finish(void)
 	/* legacy log */
 	pr_debug("[SLP] @@@@@@@@@@@@@@\tChip_pm_finish\t@@@@@@@@@@@@\n");
 #endif
+enter_suspend_status_to_MCU(1);
+	jancar_set_gpio(1);
 }
 
 static void slp_suspend_ops_end(void)

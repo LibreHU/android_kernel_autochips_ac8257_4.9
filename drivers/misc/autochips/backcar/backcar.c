@@ -175,18 +175,13 @@ static void GPIO_Init(void)
 
 static unsigned GPIO_Get_value(void)
 {
-#ifndef BUILD_JAC_BSP
-	unsigned val_sdbc = !!gpio_get_value(backcar_sdbc_gpio_num);
-	unsigned val_hdbc = !!gpio_get_value(backcar_hdbc_gpio_num);
-	unsigned val_hdavm = !!gpio_get_value(backcar_hdavm_gpio_num);
-//    BACKCAR_LOG(BACKCAR_INFO,"lwn,not BUILD_JAC_BSP");
-#else
-    unsigned val_sdbc = 0;
-    unsigned val_hdavm = 0;
-	unsigned val_hdbc = !gpio_get_value(backcar_hdbc_gpio_num);
-//    BACKCAR_LOG(BACKCAR_INFO,"lwn,BUILD_JAC_BSP");
-#endif
-	return ((val_hdavm << 2) | (val_hdbc << 1) | (val_sdbc << 0));
+
+	unsigned val_sdbc = !gpio_get_value(backcar_sdbc_gpio_num);
+	//unsigned val_hdbc = !!gpio_get_value(backcar_hdbc_gpio_num);
+	//unsigned val_hdavm = !!gpio_get_value(backcar_hdavm_gpio_num);
+	//return ((val_hdavm << 2) | (val_hdbc << 1) | (val_sdbc << 0));
+//BACKCAR_LOG(BACKCAR_ERR, "backcar:%d\n",val_sdbc);
+	return (val_sdbc << 0);
 }
 
 #ifdef CONFIG_ATC_ARM2_ENABLE

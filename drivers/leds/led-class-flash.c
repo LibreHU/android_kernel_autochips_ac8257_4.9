@@ -367,6 +367,8 @@ int led_set_flash_brightness(struct led_classdev_flash *fled_cdev,
 	struct led_classdev *led_cdev = &fled_cdev->led_cdev;
 	struct led_flash_setting *s = &fled_cdev->brightness;
 
+	// jancar 
+	//brightness = trans_value(brightness);
 	s->val = brightness;
 	led_clamp_align(s);
 

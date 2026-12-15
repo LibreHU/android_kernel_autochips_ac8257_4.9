@@ -64,14 +64,65 @@ unlock:
 }
 static DEVICE_ATTR_RW(brightness);
 
+unsigned int jancar_max_brightness = 202;
+unsigned int jancar_min_brightness = 0;
+static ssize_t max_brightness_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	unsigned long state;
+	ssize_t ret = -EINVAL;
+
+	ret = kstrtoul(buf, 10, &state);
+	if (ret)
+		return ret;
+	if(state <= 100 && state >= 0)
+	{
+		jancar_min_brightness = 255 - (state*255)/100;
+		MetaZone_Write(METAZONE_BRIGHTNESS_SET_MASK_INDEX, METAZONE_BRIGHTNESS_SET_MASK);
+		MetaZone_Write(METAZONE_MIN_BRIGHTNESS_INDEX, jancar_min_brightness);
+		MetaZone_Flush(true);
+	}
+
+	return size;
+}
+
 static ssize_t max_brightness_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
-	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 
-	return sprintf(buf, "%u\n", led_cdev->max_brightness);
+	// return sprintf(buf, "%u\n", led_cdev->max_brightness);
+	// jancar
+	return sprintf(buf, "%u\n", jancar_min_brightness);
 }
-static DEVICE_ATTR_RO(max_brightness);
+static DEVICE_ATTR_RW(max_brightness);
+
+static ssize_t min_brightness_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t size)
+{
+	unsigned long state;
+	ssize_t ret = -EINVAL;
+
+	ret = kstrtoul(buf, 10, &state);
+	if (ret)
+		return ret;
+	if(state <= 100 && state >= 0)
+	{
+		jancar_max_brightness = 255 - (state*255)/100;
+		MetaZone_Write(METAZONE_BRIGHTNESS_SET_MASK_INDEX, METAZONE_BRIGHTNESS_SET_MASK);
+		MetaZone_Write(METAZONE_MAX_BRIGHTNESS_INDEX, jancar_max_brightness);
+		MetaZone_Flush(true);
+	}
+
+	return size;
+}
+
+static ssize_t min_brightness_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+
+	return sprintf(buf, "%u\n", jancar_max_brightness);
+}
+static DEVICE_ATTR_RW(min_brightness);
 
 #ifdef CONFIG_LEDS_TRIGGERS
 static DEVICE_ATTR(trigger, 0644, led_trigger_show, led_trigger_store);
@@ -87,6 +138,7 @@ static const struct attribute_group led_trigger_group = {
 static struct attribute *led_class_attrs[] = {
 	&dev_attr_brightness.attr,
 	&dev_attr_max_brightness.attr,
+	&dev_attr_min_brightness.attr,
 	NULL,
 };
 

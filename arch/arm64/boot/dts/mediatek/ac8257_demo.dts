@@ -95,10 +95,10 @@
 	};
 	backcar:backcar {
 		compatible = "mediatek,ac8257-backcar";
-		backcar_sdbc_gpio=<&pio 10 0>;
-		backcar_hdbc_gpio=<&pio 6 0>;
-		backcar_hdavm_gpio=<&pio 7 0>;
-		backcar_mcu_notify_gpio=<&pio 55 0>;
+		backcar_sdbc_gpio=<&pio 2 0>;
+		backcar_hdbc_gpio=<&pio 1 0>;
+		backcar_hdavm_gpio=<&pio 1 0>;
+		#backcar_mcu_notify_gpio=<&pio 5 0>;
 		status="okay";
 	};
 	atf_gpio_config: atf_gpio_config {
@@ -112,9 +112,7 @@
 	#address-cells = <1>;
 	#size-cells = <0>;
 	clock-frequency = <400000>;
-	pinctrl-names = "default";
-	pinctrl-0 = <&i2c2_scl>,
-		<&i2c2_sda>;
+
 	mtk-usb@60 {
 		compatible = "mediatek,mtk-usb";
 		reg = <0x60>;
@@ -123,9 +121,6 @@
 };
 
 &i2c3 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&i2c3_scl>,
-		<&i2c3_sda>;
 	ext_buck_lp4@57 {
 		regulator-name ="ext_buck_vdd2";
 		regulator-min-microvolt = <300000>;
@@ -141,22 +136,7 @@
 	};
 };
 
-&i2c4 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&i2c4_scl>,
-		<&i2c4_sda>;
-};
-
-&i2c5 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&i2c5_scl>,
-		<&i2c5_sda>;
-};
-
 &i2c6 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&i2c6_scl>,
-		<&i2c6_sda>;
 	ext_buck_vgpu@55 {
 		regulator-name ="ext_buck_vgpu";
 		regulator-min-microvolt = <300000>;
@@ -167,7 +147,7 @@
 
 /*LCM start*/
 &mtkfb {
-	pinctrl-names = "default", "state_rst_output0", "state_rst_output1", "state_power_en_output0", "state_power_en_output1",  "state_eint_as_int", "state_gowin_bridge_chip_power_en0", "state_gowin_bridge_chip_power_en1";
+	pinctrl-names = "default", "state_rst_output0", "state_rst_output1", "state_power_en_output0", "state_power_en_output1", "state_eint_as_int";
 	pinctrl-0 = <&lcm_pins_default>;
 	pinctrl-1 = <&lcm_pins_rst_output0>;
 	pinctrl-2 = <&lcm_pins_rst_output1>;
@@ -265,35 +245,35 @@
 	};
 	ctp_pins_eint_as_int: eint@0 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO0__FUNC_GPIO0>;
+			pinmux = <PINMUX_GPIO42__FUNC_GPIO42>;
 			slew-rate = <0>;
 			bias-disable;
 		};
 	};
 	ctp_pins_eint_output0: eintoutput0 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO0__FUNC_GPIO0>;
+			pinmux = <PINMUX_GPIO42__FUNC_GPIO42>;
 			slew-rate = <1>;
 			output-low;
 		};
 	};
 	ctp_pins_eint_output1: eintoutput1 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO0__FUNC_GPIO0>;
+			pinmux = <PINMUX_GPIO42__FUNC_GPIO42>;
 			slew-rate = <1>;
 			output-high;
 		};
 	};
 	ctp_pins_rst_output0: rstoutput0 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO174__FUNC_GPIO174>;
+			pinmux = <PINMUX_GPIO151__FUNC_GPIO151>;
 			slew-rate = <1>;
 			output-low;
 		};
 	};
 	ctp_pins_rst_output1: rstoutput1 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO174__FUNC_GPIO174>;
+			pinmux = <PINMUX_GPIO151__FUNC_GPIO151>;
 			slew-rate = <1>;
 			output-high;
 		};
@@ -359,10 +339,10 @@
 		en_wdt;
 	};
 
-	tda7729@44 {
+	/*tda7729@44 {
 		compatible = "autochips,tda7729";
 		reg = <0x44>;
-	};
+	};*/
 };
 
 &mt6370_typec {
@@ -537,13 +517,13 @@
 			pinmux = <PINMUX_GPIO17__FUNC_GPIO17>;
 		};
 		pins_cmd1_dat {
-			pinmux = <PINMUX_GPIO18__FUNC_GPIO18>;
+			pinmux = <PINMUX_GPIO110__FUNC_GPIO110>;
 		};
 		pins_cmd2_dat {
-			pinmux = <PINMUX_GPIO19__FUNC_GPIO19>;
+			pinmux = <PINMUX_GPIO111__FUNC_GPIO111>;
 		};
 		pins_cmd3_dat {
-			pinmux = <PINMUX_GPIO20__FUNC_GPIO20>;
+			pinmux = <PINMUX_GPIO112__FUNC_GPIO112>;
 		};
 	};
 
@@ -552,13 +532,13 @@
 			pinmux = <PINMUX_GPIO17__FUNC_I2S0_DI>;
 		};
 		pins_cmd1_dat {
-			pinmux = <PINMUX_GPIO18__FUNC_I2S3_BCK>;
+			pinmux = <PINMUX_GPIO110__FUNC_I2S3_BCK>;
 		};
 		pins_cmd2_dat {
-			pinmux = <PINMUX_GPIO19__FUNC_I2S3_LRCK>;
+			pinmux = <PINMUX_GPIO111__FUNC_I2S3_LRCK>;
 		};
 		pins_cmd3_dat {
-			pinmux = <PINMUX_GPIO20__FUNC_I2S3_DO>;
+			pinmux = <PINMUX_GPIO112__FUNC_I2S3_DO>;
 		};
 	};
 
@@ -687,56 +667,56 @@
 	};
 	camera_pins_cam1_rst0: cam1@0 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO101__FUNC_GPIO101>;
+			pinmux = <PINMUX_GPIO10__FUNC_GPIO10>;
 			slew-rate = <1>;
 			output-low;
 		};
 	};
 	camera_pins_cam1_rst1: cam1@1 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO101__FUNC_GPIO101>;
+			pinmux = <PINMUX_GPIO10__FUNC_GPIO10>;
 			slew-rate = <1>;
 			output-high;
 		};
 	};
 	camera_pins_cam1_pnd0: cam1@2 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO97__FUNC_GPIO97>;
+			pinmux = <PINMUX_GPIO171__FUNC_GPIO171>;
 			slew-rate = <1>;
 			output-low;
 		};
 	};
 	camera_pins_cam1_pnd1: cam1@3 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO97__FUNC_GPIO97>;
+			pinmux = <PINMUX_GPIO171__FUNC_GPIO171>;
 			slew-rate = <1>;
 			output-high;
 		};
 	};
 	camera_pins_cam2_rst0: cam2@0 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO166__FUNC_GPIO166>;
+			pinmux = <PINMUX_GPIO101__FUNC_GPIO101>;
 			slew-rate = <1>;
 			output-low;
 		};
 	};
 	camera_pins_cam2_rst1: cam2@1 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO166__FUNC_GPIO166>;
+			pinmux = <PINMUX_GPIO101__FUNC_GPIO101>;
 			slew-rate = <1>;
 			output-high;
 		};
 	};
 	camera_pins_cam2_pnd0: cam2@2 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO107__FUNC_GPIO107>;
+			pinmux = <PINMUX_GPIO98__FUNC_GPIO98>;
 			slew-rate = <1>;
 			output-low;
 		};
 	};
 	camera_pins_cam2_pnd1: cam2@3 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO107__FUNC_GPIO107>;
+			pinmux = <PINMUX_GPIO98__FUNC_GPIO98>;
 			slew-rate = <1>;
 			output-high;
 		};
@@ -757,42 +737,42 @@
 	};
 	camera_pins_cam_ldo_sub_vcamd_0: cam1@vcamd0 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO170__FUNC_GPIO170>;
+			pinmux = <PINMUX_GPIO88__FUNC_GPIO88>;
 			slew-rate = <1>;
 			output-low;
 		};
 	};
 	camera_pins_cam_ldo_sub_vcamd_1: cam1@vcamd1 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO170__FUNC_GPIO170>;
+			pinmux = <PINMUX_GPIO88__FUNC_GPIO88>;
 			slew-rate = <1>;
 			output-high;
 		};
 	};
 	camera_pins_cam_ldo_sub_vcama_0: cam1@vcama0 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO169__FUNC_GPIO169>;
+			pinmux = <PINMUX_GPIO88__FUNC_GPIO88>;
 			slew-rate = <1>;
 			output-low;
 		};
 	};
 	camera_pins_cam_ldo_sub_vcama_1: cam1@vcama1 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO169__FUNC_GPIO169>;
+			pinmux = <PINMUX_GPIO88__FUNC_GPIO88>;
 			slew-rate = <1>;
 			output-high;
 		};
 	};
 	camera_pins_cam_ldo_rear2_vcama_0: cam2@vcama0 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO169__FUNC_GPIO169>;
+			pinmux = <PINMUX_GPIO88__FUNC_GPIO88>;
 			slew-rate = <1>;
 			output-low;
 		};
 	};
 	camera_pins_cam_ldo_rear2_vcama_1: cam2@vcama1 {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO169__FUNC_GPIO169>;
+			pinmux = <PINMUX_GPIO88__FUNC_GPIO88>;
 			slew-rate = <1>;
 			output-high;
 		};
@@ -800,121 +780,6 @@
 	camera_pins_default: camdefault {
 	};
 
-};
-
-&pio {
-	i2c0_scl: i2c0_scl {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO83__FUNC_SCL0>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c0_sda: i2c0_sda {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO82__FUNC_SDA0>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c1_scl: i2c1_scl {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO84__FUNC_SCL1>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c1_sda: i2c1_sda {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO81__FUNC_SDA1>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c2_scl: i2c2_scl {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO103__FUNC_SCL2>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c2_sda: i2c2_sda {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO104__FUNC_SDA2>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c3_scl: i2c3_scl {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO50__FUNC_SCL3>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c3_sda: i2c3_sda {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO51__FUNC_SDA3>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c4_scl: i2c4_scl {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO105__FUNC_SCL4>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c4_sda: i2c4_sda {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO106__FUNC_SDA4>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c5_scl: i2c5_scl {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO48__FUNC_SCL5>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c5_sda: i2c5_sda {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO49__FUNC_SDA5>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c6_scl: i2c0_pin {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO161__FUNC_SCL6>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
-	i2c6_sda: i2c6_sda {
-	   pins_cmd_dat {
-		   pinmux = <PINMUX_GPIO162__FUNC_SDA6>;
-		   slew-rate = <1>;
-		   drive-strength = <7>;
-		   bias-pull-up;
-	   };
-	};
 };
 
 &kd_camera_hw1 {
@@ -979,25 +844,25 @@
 
 &pio {
 /* USB GPIO start */
-	gpio42_mode0_drvvbus: drvvbus_init {
+	gpio178_mode0_drvvbus: drvvbus_init {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO42__FUNC_GPIO42>;
+			pinmux = <PINMUX_GPIO178__FUNC_GPIO178>;
 			slew-rate = <1>;
 			output-low;
 		};
 	};
 
-	gpio42_mode0_drvvbus_low: drvvbus_low {
+	gpio178_mode0_drvvbus_low: drvvbus_low {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO42__FUNC_GPIO42>;
+			pinmux = <PINMUX_GPIO178__FUNC_GPIO178>;
 			slew-rate = <1>;
 			output-low;
 		};
 	};
 
-	gpio42_mode0_drvvbus_high: drvvbus_high {
+	gpio178_mode0_drvvbus_high: drvvbus_high {
 		pins_cmd_dat {
-			pinmux = <PINMUX_GPIO42__FUNC_GPIO42>;
+			pinmux = <PINMUX_GPIO178__FUNC_GPIO178>;
 			slew-rate = <1>;
 			output-high;
 		};
@@ -1007,9 +872,9 @@
 
 &usb0 {
 	pinctrl-names = "drvvbus_init", "drvvbus_low", "drvvbus_high";
-	pinctrl-0 = <&gpio42_mode0_drvvbus>;
-	pinctrl-1 = <&gpio42_mode0_drvvbus_low>;
-	pinctrl-2 = <&gpio42_mode0_drvvbus_high>;
+	pinctrl-0 = <&gpio178_mode0_drvvbus>;
+	pinctrl-1 = <&gpio178_mode0_drvvbus_low>;
+	pinctrl-2 = <&gpio178_mode0_drvvbus_high>;
 	status = "okay";
 };
 
@@ -1180,14 +1045,10 @@
 &i2c0 {
 	#address-cells = <1>;
 	#size-cells = <0>;
-	clock-frequency = <400000>;
-	pinctrl-names = "default";
-	pinctrl-0 = <&i2c0_scl>,
-		<&i2c0_sda>;
-	lcm_bridge_ic@c {
-		compatible = "autochips,lcm_bridge_ic";
-		reg = <0x0c>;
-		lcm_id = <0>;
+	clock-frequency = <100000>;
+	lcm_transfer_ic@2d {
+		compatible = "autochips,lcm_transfer_ic";
+		reg = <0x2d>;
 		status = "okay";
         };
 };
@@ -1196,9 +1057,6 @@
 	#address-cells = <1>;
 	#size-cells = <0>;
 	clock-frequency = <100000>;
-	pinctrl-names = "default";
-	pinctrl-0 = <&i2c1_scl>,
-		<&i2c1_sda>;
 	multiplexing = <1>; /* multiplexing by arm2 */
 	lcm_bridge_ic@c {
 		compatible = "autochips,lcm_bridge_ic";
@@ -1235,7 +1093,7 @@
 		interrupt-parent = <&pio>;
 		interrupts = <12 IRQ_TYPE_EDGE_FALLING 12 0>;
 
-		status = "okay";
+		status = "disabled";
 	};
 };
 

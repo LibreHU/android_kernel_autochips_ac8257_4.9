@@ -1,0 +1,19 @@
+
+comment "ATC Misc config for 3.18 kernel"
+
+
+menu "JANCAR Misc config"
+
+menuconfig JANCAR_SOLUTION
+	bool "Jancar Properitary Configuration"
+        default y
+	help
+	  jancar misc drivers.
+
+config JANCAR_GPIOS
+	bool "JANCAR support gpio_ioctl function."
+	default y
+	help
+	   Used for application interface to access GPIO.
+
+endmenu

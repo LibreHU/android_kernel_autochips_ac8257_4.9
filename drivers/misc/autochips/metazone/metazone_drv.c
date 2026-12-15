@@ -173,7 +173,7 @@ static int update_wflag(unsigned char sector,unsigned int offset)
 	char *pbBuffer = NULL;
 	unsigned u4Size = sizeof(Wflag);
 
-	fp = filp_open(MTZ_PARTITION, O_RDWR | O_SYNC, 0644U);
+	fp = filp_open(MTZ_PARTITION, O_RDWR, 0644U);
 	if (IS_ERR(fp)) {
 		pr_err("[MTZ] open %s file error %d\n",MTZ_PARTITION, (int)PTR_ERR(fp));
 		return -1;
@@ -266,7 +266,9 @@ static int recount_CRC_value(int type)
 update:
 
 	pbBuffer = (char *)(&reCRC);
+	Lock();
 	memcpy_toio(position, pbBuffer, 2);
+	Unlock();
 
 	return 0;
 }
@@ -413,7 +415,7 @@ static int update_CRC_flag(int i)
 	}
 	memset(pbBuffer, 0, u4Size);
 
-	fp = filp_open(MTZ_PARTITION, O_RDWR | O_SYNC, 0644U);
+	fp = filp_open(MTZ_PARTITION, O_RDWR, 0644U);
 	if (IS_ERR(fp)) {
 		pr_err("[MTZ] open %s file error\n",MTZ_PARTITION);
 		kfree(pbBuffer);
@@ -455,7 +457,7 @@ static int write_metazone1(const char *pbBuffer, unsigned long u4Size)
 	loff_t pos;
 	int ret = 0;
 
-	fp = filp_open(MTZ_PARTITION, O_RDWR | O_SYNC, 0644U);
+	fp = filp_open(MTZ_PARTITION, O_RDWR, 0644U);
 	if (IS_ERR(fp)) {
 		pr_err("[MTZ] open %s file error\n",MTZ_PARTITION);
 		return -1;
@@ -479,7 +481,7 @@ static int write_metazone2(const char *pbBuffer, unsigned long u4Size)
 	loff_t pos;
 	int ret = 0;
 
-	fp = filp_open(MTZ_PARTITION, O_RDWR | O_SYNC, 0644U);
+	fp = filp_open(MTZ_PARTITION, O_RDWR, 0644U);
 	if (IS_ERR(fp)) {
 		pr_err("[MTZ] open %s file error\n",MTZ_PARTITION);
 		return -1;

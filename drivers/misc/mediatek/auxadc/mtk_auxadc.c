@@ -59,7 +59,7 @@
 
 #include "mtk_auxadc.h"
 #include "mtk_auxadc_hw.h"
-
+#include "jancar_boardid.h"
 #include <linux/of.h>
 #include <linux/of_address.h>
 
@@ -548,7 +548,28 @@ int IMM_get_adc_channel_num(char *channel_name, int len)
 
 int IMM_GetOneChannelValue(int dwChannel, int data[4], int *rawdata)
 {
-	return IMM_auxadc_GetOneChannelValue(dwChannel, data, rawdata);
+	unsigned int i, j = 0, sum = 0, max = 0, min = 0xffffffff, temp = 0;
+	for(i = 0; i < 5; i++){
+		if(IMM_auxadc_GetOneChannelValue(dwChannel, data, &temp) == 0){
+			if(min > temp)
+				min = temp;
+			if(max < temp)
+				max = temp;
+			sum += temp;
+			j++;
+		}
+	}
+	if(j == 2)
+		sum = sum/2;
+	else if(j > 2)
+		sum = (sum - min -max)/(j-2);
+	if(rawdata != NULL)
+		*rawdata = sum;
+	mt_auxadc_get_cali_data(sum, data, true);
+	if(j == 0)
+		return -1;
+	else
+		return 0;
 }
 
 /* 1v == 1000000 uv
@@ -1496,9 +1517,61 @@ static ssize_t store_AUXADC_channel(struct device *dev,
 	return size;
 }
 
-
+static char *get_jancar_board_id(int value1, int value2)
+{
+	unsigned char i;
+	for(i = 0; i < (MAX_BOARDID_NUM - 1); i++)
+	{
+		if((value1 < (JancarBoardid[i].adc_value1 + ADC_VALUE_0_0_5)) && (value1 > (JancarBoardid[i].adc_value1 - ADC_VALUE_0_0_5)))
+			if((value2 < (JancarBoardid[i].adc_value2 + ADC_VALUE_0_0_5)) && (value2 > (JancarBoardid[i].adc_value2 - ADC_VALUE_0_0_5)))
+				break;
+	}
+	return (char *)&JancarBoardid[i].board_id;
+}
 static DEVICE_ATTR(AUXADC_read_channel, 0664, show_AUXADC_channel,
 		store_AUXADC_channel);
+static ssize_t show_jancar_board_id(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	/* read data */
+	int data[4] = { 0, 0, 0, 0 };
+	char buf_temp[256], *boardid;
+	int res = 0;
+	int value1, value2;
+	if (buf == NULL) {
+		pr_debug("[%s] Invalid input!!\n", __func__);
+		return 0;
+	}
+
+
+		res = IMM_GetOneChannelValue(2, data, &value1);
+		if (res < 0) {
+			pr_debug("[adc_driver]: get data error\n");
+			sprintf(buf_temp, "NULL");
+		} else {
+			res = IMM_GetOneChannelValue(3, data, &value2);
+			if (res < 0) {
+				pr_debug("[adc_driver]: get data error\n");
+				sprintf(buf_temp, "NULL");
+			} else {
+				boardid = get_jancar_board_id(value1, value2);
+				if(boardid != NULL)
+					sprintf(buf_temp, "%s", boardid);
+				else
+					sprintf(buf_temp, "NULL");
+			}
+		}
+	
+	strncat(buf, buf_temp, strlen(buf_temp));
+	return strlen(buf);
+}
+
+static ssize_t store_jancar_board_id(struct device *dev, struct device_attribute *attr,
+				    const char *buf, size_t size)
+{
+	return size;
+}
+
+static DEVICE_ATTR(jancar_board_id, 0664, show_jancar_board_id, store_jancar_board_id);
 
 static int mt_auxadc_create_device_attr(struct device *dev)
 {
@@ -1508,6 +1581,9 @@ static int mt_auxadc_create_device_attr(struct device *dev)
 	if (ret != 0)
 		goto exit;
 	ret = device_create_file(dev, &dev_attr_AUXADC_read_channel);
+	if (ret != 0)
+		goto exit;
+	ret = device_create_file(dev, &dev_attr_jancar_board_id);
 	if (ret != 0)
 		goto exit;
 #if ADC_CHANNEL_MAX > 0

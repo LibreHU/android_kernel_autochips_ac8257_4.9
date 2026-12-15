@@ -1675,6 +1675,7 @@ static int mt_i2c_parse_dt(struct device_node *np, struct mt_i2c *i2c)
 	of_property_read_u32(np, "mem_len", &i2c->mem_len);
 	of_property_read_u32(np, "eh_cfg", &i2c->offset_eh_cfg);
 	of_property_read_u32(np, "pu_cfg", &i2c->offset_pu_cfg);
+	of_property_read_u32(np, "pu_shift", &i2c->pu_shift);
 	of_property_read_u32(np, "rsel_cfg", &i2c->offset_rsel_cfg);
 	of_property_read_u32(np, "id", (u32 *)&i2c->id);
 	of_property_read_u32(np, "multiplexing", (u32 *)&i2c->multiplexing);
@@ -1939,11 +1940,16 @@ static int mt_i2c_remove(struct platform_device *pdev)
 MODULE_DEVICE_TABLE(of, mt_i2c_match);
 
 #ifdef CONFIG_PM_SLEEP
+extern int gpio_get_mode(unsigned int pin);
+extern int gpio_set_mode(unsigned int pin, int val);
+#define I2C_GPIO_MODE 	0x0
+#define I2C_I2C_MODE 	0x1
 static int mt_i2c_suspend_noirq(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
 	struct mt_i2c *i2c = platform_get_drvdata(pdev);
 	int ret = 0;
+	//int reg_pu;
 	mt_i2c_clock_disable(i2c);
 	spin_lock(&i2c->cg_lock);
 	if (i2c->cg_cnt > 0) {
@@ -1952,6 +1958,30 @@ static int mt_i2c_suspend_noirq(struct device *dev)
 	} else
 		i2c->suspended = true;
 	spin_unlock(&i2c->cg_lock);
+	/* GPIO CONTROL */
+	if (i2c->gpiobase) {
+		dev_info(i2c->dev, "I2C gpio structure:\n"
+		       I2CTAG "EH_CFG=0x%x,PU_CFG=0x%x,RSEL_CFG=0x%x\n",
+		       readl(i2c->gpiobase + i2c->offset_eh_cfg),
+		       readl(i2c->gpiobase + i2c->offset_pu_cfg),
+		       readl(i2c->gpiobase + i2c->offset_rsel_cfg));
+
+		gpio_set_mode(i2c->scl_gpio_id, I2C_GPIO_MODE);
+		gpio_set_mode(i2c->sda_gpio_id, I2C_GPIO_MODE);
+#if 0
+		if (gpio_get_mode(i2c->scl_gpio_id) == I2C_GPIO_MODE &&
+				gpio_get_mode(i2c->sda_gpio_id) == I2C_GPIO_MODE) {
+			reg_pu = readl(i2c->gpiobase + i2c->offset_pu_cfg);
+			i2c->pu_cfg = reg_pu & (0x5 << i2c->pu_shift);
+			reg_pu &= ~(0x5 << i2c->pu_shift);
+			writel(reg_pu, i2c->gpiobase + i2c->offset_pu_cfg);
+			dev_info(i2c->dev, "%s,%d, i2c->pu_shift = %d, i2c->pu_cfg = 0x%x\n",
+					__func__,__LINE__,i2c->pu_shift, i2c->pu_cfg);
+		}
+#endif
+	} else
+		dev_info(i2c->dev, "i2c gpiobase is NULL\n");
+
 
 	return ret;
 }
@@ -1960,6 +1990,7 @@ static int mt_i2c_resume_noirq(struct device *dev)
 {
 	struct platform_device *pdev = to_platform_device(dev);
 	struct mt_i2c *i2c = platform_get_drvdata(pdev);
+	//int reg_pu;
 
 	spin_lock(&i2c->cg_lock);
 	i2c->suspended = false;
@@ -1980,6 +2011,31 @@ static int mt_i2c_resume_noirq(struct device *dev)
 
 		mt_i2c_clock_disable(i2c);
 	}
+
+	if (i2c->gpiobase) {
+		gpio_set_mode(i2c->scl_gpio_id, I2C_I2C_MODE);
+		gpio_set_mode(i2c->sda_gpio_id, I2C_I2C_MODE);
+#if 0
+		dev_info(i2c->dev, "I2C gpio structure:\n"
+		       I2CTAG "EH_CFG=0x%x,PU_CFG=0x%x,RSEL_CFG=0x%x\n",
+		       readl(i2c->gpiobase + i2c->offset_eh_cfg),
+		       readl(i2c->gpiobase + i2c->offset_pu_cfg),
+		       readl(i2c->gpiobase + i2c->offset_rsel_cfg));
+
+		if (gpio_get_mode(i2c->scl_gpio_id) == I2C_GPIO_MODE &&
+				gpio_get_mode(i2c->sda_gpio_id) == I2C_GPIO_MODE) {
+			printk("i2c->pu_cfg = 0x%x\n", i2c->pu_cfg);
+			reg_pu = readl(i2c->gpiobase + i2c->offset_pu_cfg);
+			reg_pu &= ~(0x5 << i2c->pu_shift);
+			reg_pu |= i2c->pu_cfg;
+			writel(reg_pu, i2c->gpiobase + i2c->offset_pu_cfg);
+			dev_info(i2c->dev, "%s,%d, i2c->pu_shift = 0x%x, reg_pu = 0x%x\n",
+					__func__,__LINE__,i2c->pu_shift, reg_pu);
+		}
+#endif
+	} else
+		dev_info(i2c->dev, "i2c gpiobase is NULL\n");
+
 	mt_i2c_clock_enable(i2c);
 	return 0;
 }

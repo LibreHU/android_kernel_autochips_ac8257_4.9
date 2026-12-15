@@ -654,7 +654,7 @@ static int ddp_pwm_power_off(enum DISP_MODULE_ENUM module, void *handle)
 	unsigned int pwm_src = 0;
 	enum disp_pwm_id_t id = pwm_get_id_from_module(module);
 	int ret = -1;
-
+	disp_pwm_set_enabled(NULL, id, 0);
 	disp_pwm_backlight_status(id, false);
 
 	/* pwm ccf api */

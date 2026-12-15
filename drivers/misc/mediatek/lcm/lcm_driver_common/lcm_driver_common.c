@@ -1,15 +1,14 @@
 /*
-* Copyright Statement:
+* Copyright (c) 2019 AutoChips Inc.
 *
-* This software/firmware and related documentation ("AutoChips Software") are
-* protected under relevant copyright laws. The information contained herein is
-* confidential and proprietary to AutoChips Inc. and/or its licensors. Without
-* the prior written permission of AutoChips inc. and/or its licensors, any
-* reproduction, modification, use or disclosure of AutoChips Software, and
-* information contained herein, in whole or in part, shall be strictly
-* prohibited.
+* This program is free software; you can redistribute it and/or modify
+* it under the terms of the GNU General Public License version 2 as
+* published by the Free Software Foundation.
 *
-* AutoChips Inc. (C) 2020. All rights reserved.
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+* GNU General Public License for more details.
 *
 */
 
@@ -40,6 +39,7 @@
 #include <linux/delay.h>
 #include "metazone.h"
 #include "metazone_ioctl.h"
+#include <linux/kthread.h>
 
 #define LVDS_BRIGE_IC_DS90UB941_DS90UB948_ENABLE
 #define LVDS_BRIGE_IC_SN65DSI83_ENABLE
@@ -65,7 +65,6 @@
 #define BACKLIGHT_INDEX 			0x1000C
 
 #define LCM_ADDR 		0x1A/*LCM*/
-
 #ifdef LVDS_BRIGE_IC_DS90UB941_DS90UB948_ENABLE
 #define LVDS_REGFLAG_TI941_ADDR			0x1A
 #define LVDS_REGFLAG_TI948_ADDR			0x2C
@@ -79,8 +78,11 @@
 #define LVDS_REGFLAG_DS90UB947_ADDR		0xE
 #endif
 
+#ifdef JANCAR_BOARD_COMMON
+#define LVDS_REGFLAG_BRIGE_IC_ADDR             0x2C
+#else
 #define LVDS_REGFLAG_BRIGE_IC_ADDR		0x2D
-
+#endif
 #define LVDS_REGFLAG_MDELAY			0xFC
 #define LVDS_REGFLAG_ADDR_SELECT		0xFE
 #define LVDS_REGFLAG_END_OF_TABLE		0xFF
@@ -95,7 +97,12 @@
 #define DUMP_DATA_LEN				100
 
 #define LVDS_BRIDGE_IC_RESET_PIN		45
-#define LCM_POWER_EN_PIN			159
+#ifdef JANCAR_BOARD_COMMON
+#define LCM_POWER_EN_PIN			170
+#define LCM_PANEL_RESET_PIN				152
+#else
+#define LCM_POWER_EN_PIN			101
+#endif
 #define GOWIN_BRIDGE_IC_POWER_EN_PIN0		3
 #define GOWIN_BRIDGE_IC_POWER_EN_PIN1		44
 
@@ -111,7 +118,7 @@
 
 /*BRIDGE_IC_IRQ_ENABLE for SN65DSI8X, MULTIDISPLAY not use this bridge IC*/
 #ifdef LVDS_BRIGE_IC_SN65DSI83_ENABLE
-#define BRIDGE_IC_IRQ_ENABLE
+//#define BRIDGE_IC_IRQ_ENABLE
 #endif
 
 #ifdef BRIDGE_IC_IRQ_ENABLE
@@ -145,7 +152,7 @@ static  struct LCM_UTIL_FUNCS lcm_util;
 static unsigned char  g_secondary_panel_enable;
 
 static struct pinctrl *pinctrl1;
-static struct pinctrl_state *rst_output0, *rst_output1, *power_en_output0, *power_en_output1;
+static struct pinctrl_state *rst_output0, *rst_output1, *power_en_output0, *power_en_output1, *jac_rst_output0, *jac_rst_output1;
 #ifdef BRIDGE_IC_IRQ_ENABLE
 static struct pinctrl_state *lcm_bridge_chip_eint;
 #endif
@@ -169,6 +176,7 @@ static struct lcm_panel_info 	panel_info;
 static unsigned int secondary_width;
 static unsigned int secondary_height;
 
+static unsigned char g_cmd = 0, g_data = 0;
 
 static int crc_check_flag;
 extern unsigned int g_mobilelog;
@@ -445,6 +453,251 @@ static irqreturn_t lcm_interrupt_handler(int irq, void *dev_id);
 static void lcm_enable_irq(void);
 #endif
 
+//jancar zhan add .............
+
+
+/* --------------------------------------------------------------------------- */
+/* Local Constants */
+/* --------------------------------------------------------------------------- */
+
+#define REGFLAG_DELAY       0xFFFC
+#define REGFLAG_UDELAY  0xFFFB
+#define REGFLAG_END_OF_TABLE    0xFFFD
+#define REGFLAG_RESET_LOW   0xFFFE
+#define REGFLAG_RESET_HIGH  0xFFFF
+
+#define MIPI_PARA_MAX_LEN   96
+#define MIPI_PARA_MAX_COUNT   400
+struct LCM_setting_table {
+	unsigned int cmd;
+	unsigned char count;
+	unsigned char para_list[MIPI_PARA_MAX_LEN];
+};
+
+static struct LCM_setting_table init_setting[MIPI_PARA_MAX_COUNT] = {
+	{0xFF , 1 , {0x01}	},
+	{0xFB , 1 , {0x01}	},
+	{0xFF , 1 , {0x02}	},
+	{0xFB , 1 , {0x01}	},
+	{0xFF , 1 , {0x03}	},
+	{0xFB , 1 , {0x01}	},
+	{0xFF , 1 , {0x04}	},
+	{0xFB , 1 , {0x01}	},
+	{0xFF , 1 , {0x05}	},
+	{0xFB , 1 , {0x01}	},
+	{0xD7 , 1 , {0x31}	},
+	{0xD8 , 1 , {0x7E}	},
+	{REGFLAG_DELAY , 100, {}},
+	{0xFF , 1 , {0x00}	},
+	{0xFB , 1 , {0x01}	},
+	{0xBA , 1 , {0x03}	},
+	{0x36 , 1 , {0x00}	},
+	{0xB0 , 1 , {0x00}	},
+	{0xD3 , 1 , {0x08}	},
+	{0xD4 , 1 , {0x0E}	},
+	{0xD5 , 1 , {0x0F}	},
+	{0xD6 , 1 , {0x48}	},
+	{0xD7 , 1 , {0x00}	},
+	{0xD9 , 1 , {0x00}	},
+	{0xFB , 1 , {0x01}	},
+	{0xFF , 1 , {0xEE}	},
+	{0x40 , 1 , {0x00}	},
+	{0x41 , 1 , {0x00}	},
+	{0x42 , 1 , {0x00}	},
+	{0xFB , 1 , {0x01}	},
+	{0xFF , 1 , {0x01}	},
+	{0xFB , 1 , {0x01}	},
+	{0x01 , 1 , {0x55}	},
+	{0x04 , 1 , {0x0C}	},
+	{0x05 , 1 , {0x3A}	},
+	{0x06 , 1 , {0x50}	},
+	{0x07 , 1 , {0xD0}	},
+	{0x0A , 1 , {0x0F}	},
+	{0x0C , 1 , {0x06}	},
+	{0x0D , 1 , {0x7F}	},
+	{0x0E , 1 , {0x7F}	},
+	{0x0F , 1 , {0x70}	},
+	{0x10 , 1 , {0x63}	},
+	{0x11 , 1 , {0x3C}	},
+	{0x12 , 1 , {0x5C}	},
+	{0x13 , 1 , {0x5A}	},
+	{0x14 , 1 , {0x5A}	},
+	{0x15 , 1 , {0x60}	},
+	{0x16 , 1 , {0x15}	},
+	{0x17 , 1 , {0x15}	},
+	{0x23 , 1 , {0x00}	},
+	{0x24 , 1 , {0x00}	},
+	{0x25 , 1 , {0x00}	},
+	{0x26 , 1 , {0x00}	},
+	{0x27 , 1 , {0x00}	},
+	{0x28 , 1 , {0x00}	},
+	{0x44 , 1 , {0x00}	},
+	{0x45 , 1 , {0x00}	},
+	{0x46 , 1 , {0x00}	},
+	{0x5B , 1 , {0xCA}	},
+	{0x5C , 1 , {0x00}	},
+	{0x5D , 1 , {0x00}	},
+	{0x5E , 1 , {0x2D}	},
+	{0x5F , 1 , {0x1B}	},
+	{0x60 , 1 , {0xD5}	},
+	{0x61 , 1 , {0xF7}	},
+	{0x6C , 1 , {0xAB}	},
+	{0x6D , 1 , {0x44}	},
+	{0xFF , 1 , {0x05}	},
+	{0xFB , 1 , {0x01}	},
+	{0x11 , 0 , {} },
+	{REGFLAG_DELAY , 120 , {} },
+	{0x29 , 0 , {} },
+
+};
+
+
+void jac_push_table(struct LCM_setting_table *table, unsigned int count, unsigned char force_update)
+{
+	unsigned int i;
+
+	for (i = 0; i < count; i++) {
+		unsigned cmd;
+		cmd = table[i].cmd;
+	LCM_DRIVER_INFO("[LCM] :%d\n", count);
+		switch (cmd) {
+
+			case REGFLAG_DELAY:
+				if (table[i].count <= 10)
+					MDELAY(table[i].count);
+				else
+					MDELAY(table[i].count);
+				break;
+
+			case REGFLAG_UDELAY:
+				UDELAY(table[i].count);
+				break;
+
+			case REGFLAG_END_OF_TABLE:
+				break;
+
+			default:
+				//dsi_set_cmdq_V2(cmd, table[i].count, table[i].para_list, force_update);
+				dsi_set_cmdq_V22(NULL, cmd, table[i].count, table[i].para_list, force_update);
+		}
+	}
+}
+
+
+#define MIPI_MAX_MetaZone_BINARY_IDX  0x100B4
+#define MIPI_MIN_MetaZone_BINARY_IDX  0x100A5
+static int mipi_para_line = 0;
+static unsigned int lcd_power_delay = 0;
+static unsigned int jac_lcm_tpye = 1;
+void jac_lcm_analysis_mipi_params_form_MetaZone()
+{
+	unsigned int total , i;
+	int res;
+	unsigned char data[(MIPI_MAX_MetaZone_BINARY_IDX - MIPI_MIN_MetaZone_BINARY_IDX) * 100], *p, count;
+	MetaZone_Read(0x101DB, &total);
+	if(total == 0)
+	{
+		LCM_DRIVER_INFO("[LCM] no mipi para\n");
+		return;
+	}
+	if(total > (MIPI_MAX_MetaZone_BINARY_IDX - MIPI_MIN_MetaZone_BINARY_IDX) * 100)
+	{
+		LCM_DRIVER_INFO("[LCM] mipi para to big\n");
+		return;
+	}
+	p = data;
+	res = (int)total;
+	for(i = MIPI_MIN_MetaZone_BINARY_IDX; i < (MIPI_MAX_MetaZone_BINARY_IDX + 1); i++)
+	{
+		MetaZone_ReadBinary(i, p, 100);
+		res -=100;
+		p += 100;
+		if(res <= 0 )
+			break;
+	}
+	p = data;
+	i = 0;
+	LCM_DRIVER_INFO("total :%d\n", total);
+	while(total)
+	{
+		if(*p == 0)
+			break;
+		count = *p++;
+		if(*p == 0xff && *(p + 1) == 0xff && count == 3)
+		{
+			init_setting[i].count = *(p + 2);
+			init_setting[i].cmd = REGFLAG_DELAY;
+			p += 3;
+		}
+		else
+		{
+			init_setting[i].count = count - 1;
+			init_setting[i].cmd = *p++;
+			if(count > 1)
+				memcpy(init_setting[i].para_list, p, count - 1);
+			p += count - 1;
+		}
+		LCM_DRIVER_INFO("mipi[%d]:%x, %d\n", i, init_setting[i].cmd, init_setting[i].count);
+		total -= count + 1;
+		i++;
+
+	}
+	mipi_para_line = i;
+}
+void jac_lcm_get_mipi_params_form_MetaZone(struct LCM_PARAMS *params)
+{
+		unsigned int lcm_config_enable = 0, display_bit;
+		MetaZone_Read(0x101DF, &lcm_config_enable);
+		LCM_DRIVER_INFO("[LCM] lcm_config_enable():%X\n", lcm_config_enable);
+		if(lcm_config_enable != 0x51525354)
+			return;
+
+		MetaZone_Read(0x101DA, &params->dsi.LANE_NUM);
+		MetaZone_Read(0x101DC, &params->dsi.PLL_CLOCK);
+		MetaZone_Read(0x101E9, &params->dsi.horizontal_sync_active);
+		MetaZone_Read(0x101E8, &params->dsi.horizontal_backporch);
+		MetaZone_Read(0x101E7, &params->dsi.horizontal_frontporch);
+		MetaZone_Read(0x101E6, &params->dsi.vertical_sync_active);
+		MetaZone_Read(0x101E5, &params->dsi.vertical_backporch);
+		MetaZone_Read(0x101E4, &params->dsi.vertical_frontporch);
+		MetaZone_Read(0x101DE, &params->height);
+		MetaZone_Read(0x101DD, &params->width);
+		MetaZone_Read(0x101EE, &display_bit);
+		MetaZone_Read(0x101A4, &lcd_power_delay);
+		MetaZone_Read(0x1019C, &jac_lcm_tpye);
+		
+		if (6 == display_bit) {
+			params->dsi.data_format.format = LCM_DSI_FORMAT_RGB666;
+			params->dsi.PS = LCM_PACKED_PS_18BIT_RGB666;
+		} else  {
+			params->dsi.data_format.format = LCM_DSI_FORMAT_RGB888;
+			params->dsi.PS = LCM_PACKED_PS_24BIT_RGB888;
+		}
+		params->dsi.vertical_active_line = params->height;
+		params->dsi.horizontal_active_pixel = params->width;
+		params->physical_width = params->width;
+		params->physical_height = params->height;
+				params->primary_height = params->height;
+		params->primary_width = params->width;	
+		LCM_DRIVER_INFO("[LCM] lcm_config_params():\n");
+		LCM_DRIVER_INFO("[LCM]  mipi lane(%d)\n", params->dsi.LANE_NUM);
+		LCM_DRIVER_INFO("[LCM]  clk(%d)\n", params->dsi.PLL_CLOCK);
+		LCM_DRIVER_INFO("[LCM]  hpw(%d)\n", params->dsi.horizontal_sync_active);  
+		LCM_DRIVER_INFO("[LCM]  hbp(%d)\n", params->dsi.horizontal_backporch);    
+		LCM_DRIVER_INFO("[LCM]  hfp(%d)\n", params->dsi.horizontal_frontporch);   
+		LCM_DRIVER_INFO("[LCM]  vpw(%d)\n", params->dsi.vertical_sync_active);    
+		LCM_DRIVER_INFO("[LCM]  vbp(%d)\n", params->dsi.vertical_backporch);      
+		LCM_DRIVER_INFO("[LCM]  vfp(%d)\n", params->dsi.vertical_frontporch);     
+		LCM_DRIVER_INFO("[LCM]  height(%d)\n", params->height);
+		LCM_DRIVER_INFO("[LCM]  width(%d)\n", params->width);
+		LCM_DRIVER_INFO("[LCM]  bit(%d)\n", display_bit);
+		LCM_DRIVER_INFO("[LCM]  lcd_power_delay(%d)\n", lcd_power_delay);
+		LCM_DRIVER_INFO("[LCM]  jac_lcm_tpye(%d)\n", jac_lcm_tpye);
+		
+		jac_lcm_analysis_mipi_params_form_MetaZone();
+}
+//jancar zhan end ..........
+
 unsigned int get_crc_32(char *buf, unsigned int len)
 {
 	unsigned int crc = 0;
@@ -510,6 +763,20 @@ int lcm_get_gpio_info(struct platform_device *pdev)
 		goto error;
 	}
 
+	jac_rst_output0 = pinctrl_lookup_state(pinctrl1, "state_jac_rst_output0");
+	if (IS_ERR(jac_rst_output0)) {
+		ret = PTR_ERR(jac_rst_output0);
+		jac_rst_output0 = NULL;
+		LCM_DRIVER_ERROR("Cannot find pinctrl statejac_rst_output0!\n");
+		goto error;
+	}
+	jac_rst_output1 = pinctrl_lookup_state(pinctrl1, "state_jac_rst_output1");
+	if (IS_ERR(jac_rst_output1)) {
+		ret = PTR_ERR(jac_rst_output1);
+		jac_rst_output1 = NULL;
+		LCM_DRIVER_ERROR("Cannot find pinctrl statejacrst_output1!\n");
+		goto error;
+	}
 #ifdef BRIDGE_IC_IRQ_ENABLE
 	lcm_bridge_chip_eint = pinctrl_lookup_state(pinctrl1, "state_eint_as_int");
 	if (IS_ERR(lcm_bridge_chip_eint)) {
@@ -519,7 +786,7 @@ int lcm_get_gpio_info(struct platform_device *pdev)
 		goto error;
 	}
 #endif
-
+#if 0
 	lcm_gowin_bridge_chip_power_en0 = pinctrl_lookup_state(pinctrl1, "state_gowin_bridge_chip_power_en0");
 	if (IS_ERR(lcm_gowin_bridge_chip_power_en0)) {
 		ret = PTR_ERR(lcm_gowin_bridge_chip_power_en0);
@@ -535,7 +802,7 @@ int lcm_get_gpio_info(struct platform_device *pdev)
 		LCM_DRIVER_ERROR("Cannot find pinctrl state_gowin_bridge_chip_power_en1!\n");
 		goto error;
 	}
-
+#endif
 	LCM_DRIVER_INFO("leave\n");
 
 	return 0;
@@ -553,8 +820,7 @@ void lcm_gpio_output(int pin, int level)
 	LCM_DRIVER_INFO("lcm_gpio_output pin = %d, level = %d\n", pin, level);
 
 	if ((!pinctrl1) || (!rst_output1) || (!rst_output0) || (!power_en_output1) ||
-		(!power_en_output0) || (!lcm_gowin_bridge_chip_power_en0) ||
-		(!lcm_gowin_bridge_chip_power_en1)) {
+		(!power_en_output0) || (!jac_rst_output1) || (!jac_rst_output0)) {
 		LCM_DRIVER_ERROR("invalid params!\n");
 
 		return ;
@@ -585,6 +851,14 @@ void lcm_gpio_output(int pin, int level)
 			pinctrl_select_state(pinctrl1, lcm_gowin_bridge_chip_power_en0);
 		}
 	}
+	 else if (LCM_PANEL_RESET_PIN == pin) {
+		if (level) {
+			pinctrl_select_state(pinctrl1, jac_rst_output1);
+		} else {
+			pinctrl_select_state(pinctrl1, jac_rst_output0);
+		}
+	}
+
 
 }
 
@@ -778,13 +1052,13 @@ static unsigned char lcm_bridge_ic_detect(unsigned char i2c_id)
 	}
 #endif
 
-#ifdef LVDS_BRIGE_IC_SN65DSI83_ENABLE
-	ret = lcm_bridge_ic_detect_sn65dsi83(i2c_id);
-	if (BRIDGE_IC_DETECT_SUCCESS == ret) {
-		type =  SN65DSI83_BRIDGE_IC;
-		goto exit;
-	}
-#endif
+// #ifdef LVDS_BRIGE_IC_SN65DSI83_ENABLE
+	// ret = lcm_bridge_ic_detect_sn65dsi83(i2c_id);
+	// if (BRIDGE_IC_DETECT_SUCCESS == ret) {
+		// type =  SN65DSI83_BRIDGE_IC;
+		// goto exit;
+	// }
+// #endif
 
 
 exit:
@@ -1001,6 +1275,11 @@ static void lvds_push_table(unsigned char i2c_id, struct lvds_setting_info *sett
 		}
 		i++;
 	}
+
+	// backup value
+	g_cmd = cmd;
+	g_data = data;
+	LCM_DRIVER_INFO("jancar: g_cmd(%d) g_data(%d)\n", g_cmd, g_data);
 
 	if ((setting_info->cnt != i) || (LVDS_REGFLAG_END_OF_TABLE != cmd)) {
 		LCM_DRIVER_FATAL("cmd send incomplete, cnt= %d, send = %d, end cmd=%X!\n", setting_info->cnt, i, cmd);
@@ -1944,20 +2223,39 @@ void lcm_params_info_dump(void)
 /*this func is used for customizing LCM on power on sequence*/
 static void lcm_valid_data_start_early(void)
 {
+       // unsigned char val = 0;
+       // int ret = 0;
+       // int iRetry = 100;
+
 	LCM_DRIVER_INFO("enter\n");
+#if 0
+//init_fail_retry:
   	if (GAOWIN_BRIDGE_IC != lcm_bridge_ic_detect(LCM_ID_PRIMARY)) {
- 		if ((INTERFACE_TYPE_LVDS == panel_info.interface_type) && (lvds_init.cnt)) {
- 			/*init brige IC*/
-			lcm_gpio_output(LVDS_BRIDGE_IC_RESET_PIN, 0);
-			MDELAY(20);
-			lcm_gpio_output(LVDS_BRIDGE_IC_RESET_PIN, 1);
-			MDELAY(20);
-			lvds_push_table(LCM_ID_PRIMARY, &lvds_init);
-			MDELAY(5);
-			/* LCM power on before LCM input valid data begin, ask for LCM (BP101wx1-206) spec 9.0 T2*/
-			lcm_gpio_output(LCM_POWER_EN_PIN, 1);
-		}
+	    if ((INTERFACE_TYPE_LVDS == panel_info.interface_type) && (lvds_init.cnt)) {
+	    	/*init brige IC*/
+	    	lcm_gpio_output(LVDS_BRIDGE_IC_RESET_PIN, 0);
+	    	MDELAY(20);
+	    	lcm_gpio_output(LVDS_BRIDGE_IC_RESET_PIN, 1);
+	    	MDELAY(20);
+	    	lvds_push_table(LCM_ID_SECONDARY, &lvds_init);
+	    	MDELAY(5);
+	    	/* LCM power on before LCM input valid data begin, ask for LCM (BP101wx1-206) spec 9.0 T2*/
+	    	lcm_gpio_output(LCM_POWER_EN_PIN, 1);
+	    /*
+            do {
+                    // jancar retry init lcm 2020-09-10
+                    LCM_DRIVER_INFO("interface_read_byte+: addr(%d) cmd(%d) data(%d)\n", LVDS_REGFLAG_BRIGE_IC_ADDR, g_cmd, g_data);
+                    ret = interface_read_byte(LCM_ID_PRIMARY, LVDS_REGFLAG_BRIGE_IC_ADDR, g_cmd, &val);
+                    LCM_DRIVER_INFO("interface_read_byte-: addr(%d) cmd(%d) val(%d)\n", LVDS_REGFLAG_BRIGE_IC_ADDR, g_cmd, val);
+                    if (0 != ret)
+                    {
+                        MDELAY(20);
+                        //goto init_fail_retry;
+                    }
+            } while((0 != ret) && iRetry--);*/
+	    }
 	}
+#endif
 	LCM_DRIVER_INFO("leave\n");
 }
 
@@ -2026,12 +2324,11 @@ static void lcm_valid_data_stop_early(void)
 static void lcm_valid_data_stop_late(void)
 {
 	LCM_DRIVER_INFO("enter\n");
-
 	if ((INTERFACE_TYPE_LVDS == panel_info.interface_type) && (lvds_init.cnt)) {
 		lcm_gpio_output(LVDS_BRIDGE_IC_RESET_PIN, 0);
 		MDELAY(5);
 		/* LCM power off after LCM input valid data off, ask for LCM (BP101wx1-206) spec 9.0 T2*/
-		lcm_gpio_output(LCM_POWER_EN_PIN, 0);
+		//lcm_gpio_output(LCM_POWER_EN_PIN, 0);
 	}
 	LCM_DRIVER_INFO("leave\n");
 }
@@ -2115,7 +2412,7 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 {
 	int ret = 0;
 	int i = 0;
-	 struct lvds_setting_table_list *tmp_list = NULL;
+	struct lvds_setting_table_list *tmp_list = NULL;
 
 	LCM_DRIVER_INFO("enter\n");
 	if(NULL == params) {
@@ -2249,6 +2546,7 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 		params->width = params->primary_width;
 		params->height = params->primary_height;
 	}
+
 
 	if (UINT32_INVALD_FLAG != panel_info.clock) {
 		if ((0 == g_secondary_panel_enable) && (params->secondary_width)) {
@@ -2391,12 +2689,11 @@ static void lcm_get_params(struct LCM_PARAMS *params)
 	}
 
 exit:
-
+	jac_lcm_get_mipi_params_form_MetaZone(params);
 	install_lcm_valid_data_start_early_func(lcm_valid_data_start_early);
 	install_lcm_valid_data_start_late_func(lcm_valid_data_start_late);
 	install_lcm_valid_data_stop_early_func(lcm_valid_data_stop_early);
 	install_lcm_valid_data_stop_late_func(lcm_valid_data_stop_late);
-
 	lcm_set_backlight(params);
 #ifdef BRIDGE_IC_IRQ_ENABLE
 	lcm_init_eint();
@@ -2444,12 +2741,14 @@ static void lcm_init(void)
 	if (g_mobilelog) {
 		lcm_params_info_dump();
 	}
-
+#if 0
 	if (INTERFACE_TYPE_MIPI == panel_info.interface_type) {
 		if (power_on_timing.cnt) {
 			lcm_timing_ctl(&power_on_timing);
 		} else {
 			LCM_DRIVER_DEBUG("power_on_timing.cnt:0, use default timing.\n");
+			SET_RESET_PIN(1);
+			MDELAY(15);
 			SET_RESET_PIN(0);
 			MDELAY(15);
 			SET_RESET_PIN(1);
@@ -2466,6 +2765,45 @@ static void lcm_init(void)
 			LCM_DRIVER_FATAL("mipi_init.cnt:0\n");
 		}
 	}
+	#endif
+	if(lcd_power_delay > 3000)
+		lcd_power_delay = 3000;
+	if(jac_lcm_tpye == 1){
+		if(lcd_power_delay <= 2)
+			lcm_gpio_output(LCM_POWER_EN_PIN, 1);
+	}
+	else	//mipi
+				lcm_gpio_output(LCM_POWER_EN_PIN, 1);
+#ifdef JANCAR_BOARD_COMMON
+	    	lcm_gpio_output(LCM_PANEL_RESET_PIN, 0);
+#endif
+			lcm_gpio_output(LVDS_BRIDGE_IC_RESET_PIN, 0);
+	    	MDELAY(20);
+#ifdef JANCAR_BOARD_COMMON
+			lcm_gpio_output(LCM_PANEL_RESET_PIN, 1);
+#endif
+	    	lcm_gpio_output(LVDS_BRIDGE_IC_RESET_PIN, 1);
+			MDELAY(30);
+			if(jac_lcm_tpye == 0){
+				if(lcd_power_delay > 2){
+					MDELAY(50);
+					lcm_gpio_output(LCM_PANEL_RESET_PIN, 0);
+					MDELAY(lcd_power_delay);
+					lcm_gpio_output(LCM_PANEL_RESET_PIN, 1);
+					MDELAY(140);
+				}
+			}
+			if(mipi_para_line == 0)
+				lvds_push_table(LCM_ID_SECONDARY, &lvds_init);
+			else
+				jac_push_table(init_setting, mipi_para_line, 1);
+			MDELAY(10);
+		if(jac_lcm_tpye == 1){	
+			if(lcd_power_delay > 2){
+				MDELAY(lcd_power_delay);
+				lcm_gpio_output(LCM_POWER_EN_PIN, 1);
+			}
+		}
    LCM_DRIVER_INFO("leave\n");
 
    return;
@@ -2551,6 +2889,14 @@ void modules_lcm_backlight_ctrl(unsigned char i2c_id, int mode, int backlight_va
 #endif
 }
 
+static int jac_set_lcd_power_kthread(void* data)
+{
+       MDELAY(80);
+		lcm_gpio_output(LCM_POWER_EN_PIN, 0);
+		LCM_DRIVER_INFO("set lcd power off\n");
+       return 0;
+}
+
 static void lcm_suspend(void)
 {
 	LCM_DRIVER_INFO("enter\n");
@@ -2569,7 +2915,11 @@ static void lcm_suspend(void)
 			SET_RESET_PIN(0);
 		}
 	}
-
+#ifdef JANCAR_BOARD_COMMON
+	    	lcm_gpio_output(LCM_PANEL_RESET_PIN, 0);
+#endif
+			lcm_gpio_output(LVDS_BRIDGE_IC_RESET_PIN, 0);
+	kthread_run(jac_set_lcd_power_kthread, 0, "set_lcd_power_kthread");
 	LCM_DRIVER_INFO("leave\n");
 
 	return;

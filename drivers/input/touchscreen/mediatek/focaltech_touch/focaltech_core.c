@@ -461,7 +461,7 @@ static int fts_input_report_key(struct fts_ts_data *data, int index)
             tpd_button(events[index].x, events[index].y, 1);
             FTS_DEBUG("Key(%d, %d) DOWN", events[index].x, events[index].y);
         } else {
-            data[index].key_down = false;
+            data->key_down = false;
             tpd_button(events[index].x, events[index].y, 0);
             FTS_DEBUG("Key(%d, %d) UP", events[index].x, events[index].y);
         }
@@ -906,6 +906,7 @@ static int tpd_probe(struct i2c_client *client, const struct i2c_device_id *id)
     fts_data = ts_data;
     ts_data->client = client;
     ts_data->input_dev = tpd->dev;
+    i2c_set_clientdata(client, ts_data);
 
     if (client->addr != FTS_I2C_SLAVE_ADDR) {
         FTS_INFO("[TPD]Change i2c addr 0x%02x to %x", client->addr, FTS_I2C_SLAVE_ADDR);
@@ -918,7 +919,11 @@ static int tpd_probe(struct i2c_client *client, const struct i2c_device_id *id)
     }
 	
 	//add by cassy begin
-		tpd_get_gpio_info_focal(client);
+		ret = tpd_get_gpio_info_focal(client);
+		if (ret) {
+			FTS_ERROR("get focal pinctrl info fail, ret=%d", ret);
+			goto err_input_init;
+		}
 		//add by cassy end
 		
 //add by allen start
@@ -1035,6 +1040,8 @@ err_input_init:
     kfree_safe(ts_data->point_buf);
     kfree_safe(ts_data->events);
     devm_kfree(&client->dev, ts_data);
+    fts_data = NULL;
+    i2c_set_clientdata(client, NULL);
 
     FTS_FUNC_EXIT();
     return ret;
@@ -1053,6 +1060,17 @@ static int tpd_remove(struct i2c_client *client)
     struct fts_ts_data *ts_data = i2c_get_clientdata(client);
 
     FTS_FUNC_ENTER();
+
+    if (!ts_data)
+        return 0;
+
+    if (ts_data->thread_tpd) {
+        kthread_stop(ts_data->thread_tpd);
+        ts_data->thread_tpd = NULL;
+    }
+
+    if (ts_data->irq)
+        free_irq(ts_data->irq, NULL);
 
 #if FTS_TEST_EN
     fts_test_exit(client);
@@ -1094,6 +1112,8 @@ static int tpd_remove(struct i2c_client *client)
 
     if (ts_data->ts_workqueue)
         destroy_workqueue(ts_data->ts_workqueue);
+
+    fts_data = NULL;
 
     FTS_FUNC_EXIT();
 

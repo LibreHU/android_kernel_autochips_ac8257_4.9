@@ -16,6 +16,34 @@
 #include <linux/rwsem.h>
 #include <linux/leds.h>
 
+#include "metazone.h"
+
+#define METAZONE_BRIGHTNESS_SET_MASK_INDEX 0x101D7
+#define METAZONE_MAX_BRIGHTNESS_INDEX 0x101D8
+#define METAZONE_MIN_BRIGHTNESS_INDEX 0x101D9
+#define METAZONE_BRIGHTNESS_SET_MASK  0x51525354
+extern unsigned int jancar_max_brightness,jancar_min_brightness;
+
+static inline void get_jancar_brightness(void)
+{
+	unsigned int jancar_brightness_set;
+	static int first = 1; 
+	if(first == 1)
+	{
+			first = 0;
+			MetaZone_Read(METAZONE_BRIGHTNESS_SET_MASK_INDEX, &jancar_brightness_set);
+			if(jancar_brightness_set != METAZONE_BRIGHTNESS_SET_MASK)
+				return ;
+			MetaZone_Read(METAZONE_MAX_BRIGHTNESS_INDEX, &jancar_max_brightness);
+			MetaZone_Read(METAZONE_MIN_BRIGHTNESS_INDEX, &jancar_min_brightness);
+	}
+}
+static inline unsigned int trans_value(unsigned int value)
+{
+	get_jancar_brightness();
+	return (value*(jancar_max_brightness - jancar_min_brightness)/255 + jancar_min_brightness);
+}
+
 static inline int led_get_brightness(struct led_classdev *led_cdev)
 {
 	return led_cdev->brightness;

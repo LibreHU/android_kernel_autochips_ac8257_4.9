@@ -30,7 +30,11 @@ static int __led_set_brightness(struct led_classdev *led_cdev,
 {
 	if (!led_cdev->brightness_set)
 		return -ENOTSUPP;
+	if (value > led_cdev->max_brightness)
+		value = led_cdev->max_brightness;
 
+	value = trans_value(value);
+	led_cdev->brightness = value;
 	led_cdev->brightness_set(led_cdev, value);
 
 	return 0;

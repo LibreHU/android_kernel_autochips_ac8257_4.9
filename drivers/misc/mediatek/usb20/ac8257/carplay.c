@@ -55,16 +55,17 @@ void setCarplayConnectStatus(bool status)
 {
 	printk("carplay  setCarplayConnectStatus carplayconnected:%d  status:%d\n",
 	    carplayconnected,status);
-
 	mutex_lock(&lock);
 	carplayconnected = status;
 	if(!status){
 		if(apple_dev != NULL){
+
 			apple_dev->dev = NULL;
 			apple_dev->intf = NULL;
 			kfree(apple_dev);
 			apple_dev = NULL;
 			apple = false;
+
 		}
 	}
 	mutex_unlock(&lock);
@@ -184,9 +185,9 @@ static DEVICE_ATTR(carplayenablestatus, 0644, musb_carplayenablestatus_show, mus
 static ssize_t musb_carplayconnectstatus_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	int ret = -EINVAL;
-	mutex_lock(&lock);
+		mutex_lock(&lock);
 	ret = sprintf(buf , carplayconnected? "connected":"disconnected");
-	mutex_unlock(&lock);
+		mutex_unlock(&lock);
 	printk("carplay musb_carplayconnectstatus_show:%d %s\n", carplayconnected,buf);
 	return ret;
 }
@@ -194,13 +195,12 @@ static ssize_t musb_carplayconnectstatus_store(struct device *dev, struct device
 {
 	int ret = -EINVAL;
 	printk("carplay musb_carplayconnectstatus_store:%s\n",buf);
-	mutex_lock(&lock);
+		mutex_lock(&lock);
 	if((strcmp("connected", buf) == 0))
 		carplayconnected = true;
 	else if((strcmp("disconnected", buf) == 0))
 		carplayconnected = false;
-	mutex_unlock(&lock);
-
+			mutex_unlock(&lock);
 	ret = n;
 	return ret;
 }
@@ -392,7 +392,6 @@ static const struct usb_device_id id_table[] = {
 	/* EZ-USB devices which download firmware to replace (or in our
 	 * case augment) the default device implementation.
 	 */
-
 	/* generic EZ-USB FX2 controller (or development board) */
 	{USB_DEVICE(0x05ac, 0x12a8),
 	 },
