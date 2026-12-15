@@ -126,11 +126,11 @@ L'IRQ du tactile n'est pas une source de reveil. `mtk_tpd.sleep_on_blank=1` (lig
   | Puce | Pilote stock | Source publique | Fonctions trouvees | Code restant |
   |---|---|---|---|---|
   | Himax HX83102D / E / J | 226 fonctions | Samsung A04e `himax/` (avec `himax_ic_hx83102j`) | 95 % | 1 % : enregistrement TPD |
-  | Synaptics TCM2 | 88 | Samsung A045 `synaptics_tcm2` | 77 % | 8 % : `syna_cdev_*`, TPD, TouchComm |
-  | Jadard JD9366T | 148 | Samsung A04e `jdchipset` (JD9365T) | 87 % | 13 %, dont 6 % de test d'usine |
-  | FocalTech FT8201 (V3.4) | 116 | `focaltech_touch_v3` (V3.0) | 84 % | 10 % |
+  | Synaptics TCM2 | 88 | Google Pixel `google-modules/touch/synaptics_touch` `syna_gtd` (GPL-2.0) | 93 % | 1 % : enregistrement TPD |
+  | Jadard JD9366T | 148 | Samsung A04e `jdchipset` (JD9365T) ; protocole : Gitee `sklink/esp32-p4-c5-aibox` (Apache-2.0) | 87 % | 13 %, dont 6 % de test d'usine |
+  | FocalTech FT8201 (V3.4) | 116 | `focaltech_touch_v3` (V3.0) | 84 % | 10 % : mise a jour FT8201AB et modes ; toucher complet |
   | ILITEK V3 (3.0.12) | 196 | `ILITEK_V3` (3.0.3) | 70 % | 22 % |
-  | Synaptics DSX | 237 | `synaptics-dsx-v2.1` | 24 % | 68 % |
+  | Synaptics DSX | 237 | variante MediaTek de Coral `linux-imx` (`c13f50af`) + `kernel/msm` shamu 3.10 + `synaptics-dsx-v2.1` | 43 % | 37 %, presque tout en attributs de test F54 ; toucher complet |
   | Sitronix ST7123 | 247 | protocole espp (MIT) | 0 % | toucher : ~10 fonctions ; le reste (firmware, tests, gestes) n'est pas utile |
 - **Sitronix ST7123, protocole** (espp + stock `#72`) :
 
