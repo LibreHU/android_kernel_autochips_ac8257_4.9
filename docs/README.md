@@ -12,6 +12,7 @@ reconstruit (branche `reverse-engineering`).
 | [TOUCH.md](TOUCH.md) | dalles tactiles : references, pilotes du stock et de LibreHU, sources |
 | [VIDEO.md](VIDEO.md) | camera AHD (TP9963), CVBS IN, VIDEO OUT, ARM2 ; reconstruction du pilote TP9963 |
 | [STABLE.md](STABLE.md) | mises a jour linux-stable 4.9.118 -> 4.9.337 par lots (branche `stable-4.9.337`, lots 1 a 6 en branches `legacy-4.9.*`) : methode, plan, bilan et decisions de chaque lot, tests |
+| [JANCAR.md](JANCAR.md) | modifications du noyau Jancar (sources du 04/12/2026) reprises par LibreHU : veille, SD, ecran, luminosite, AUXADC, tueur de memoire, cameras ; corrections, verification sur l'unite |
 | [PORTING.md](PORTING.md) | modifications de `reverse-engineering` : deja natives chez Autochips, a verifier, a reprendre ; suivi |
 | [../README.md](../README.md) | presentation, branches, roadmap |
 | [../README_LIBREHU.md](../README_LIBREHU.md) | les trois branches, provenance du paquet Autochips et ce qui y manque |
