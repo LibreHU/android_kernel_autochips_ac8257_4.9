@@ -83,7 +83,8 @@ MODULE_PARM_DESC(invert_y, "mirror the Y axis (after scaling)");
 
 struct st7123 {
 	struct i2c_client *client;
-	struct mutex lock;		/* I2C access, suspended, irq_on */
+	struct mutex lock;		/* I2C access, suspended */
+	struct mutex pm_lock;		/* suspend / resume, irq_on; never taken by the interrupt thread */
 	unsigned int irq;
 	bool irq_on;
 	bool suspended;
@@ -234,7 +235,13 @@ static irqreturn_t st7123_irq_thread(int irq, void *data)
 
 	ret = st7123_read(ts, ST7123_REG_REPORT, ts->rbuf, ST7123_REPORT_LEN(ts->max_touches));
 	if (ret) {
-		dev_err_ratelimited(&ts->client->dev, "report read error %d\n", ret);
+		/*
+		 * Edge interrupt: a report left unread keeps INT low and no new edge comes. A reset of the
+		 * controller releases the line (the stock driver has a watchdog thread for the same case).
+		 */
+		dev_err_ratelimited(&ts->client->dev, "report read error %d, resetting the controller\n", ret);
+		st7123_release_all();
+		st7123_hw_reset(10, 100);
 		goto out;
 	}
 
@@ -345,6 +352,7 @@ static int st7123_i2c_probe(struct i2c_client *client, const struct i2c_device_i
 		return -ENOMEM;
 	ts->client = client;
 	mutex_init(&ts->lock);
+	mutex_init(&ts->pm_lock);
 
 	/* The touch node of the DT carries the address of the Goodix panel; the ST7123 answers at 0x55. */
 	client->addr = ST7123_I2C_ADDR;
@@ -427,16 +435,19 @@ static void st7123_suspend(struct device *h)
 
 	if (!ts)
 		return;
-	mutex_lock(&ts->lock);
+	mutex_lock(&ts->pm_lock);
+	/* Outside ts->lock: disable_irq() waits for the interrupt thread, which takes ts->lock. */
 	if (ts->irq_on) {
 		disable_irq(ts->irq);
 		ts->irq_on = false;
 	}
+	mutex_lock(&ts->lock);
 	ts->suspended = true;
 	if (st7123_power_down(ts, true))
 		dev_warn(&ts->client->dev, "power down failed\n");
 	st7123_release_all();
 	mutex_unlock(&ts->lock);
+	mutex_unlock(&ts->pm_lock);
 }
 
 static void st7123_resume(struct device *h)
@@ -447,16 +458,18 @@ static void st7123_resume(struct device *h)
 		return;
 	/* TDDI: the touch part runs once the display is back; delay of the stock driver. */
 	msleep(200);
+	mutex_lock(&ts->pm_lock);
 	mutex_lock(&ts->lock);
 	st7123_hw_reset(10, 100);
 	if (st7123_power_down(ts, false))
 		dev_warn(&ts->client->dev, "power up failed\n");
 	ts->suspended = false;
+	mutex_unlock(&ts->lock);
 	if (!ts->irq_on) {
 		enable_irq(ts->irq);
 		ts->irq_on = true;
 	}
-	mutex_unlock(&ts->lock);
+	mutex_unlock(&ts->pm_lock);
 }
 
 static int st7123_local_init(void)
