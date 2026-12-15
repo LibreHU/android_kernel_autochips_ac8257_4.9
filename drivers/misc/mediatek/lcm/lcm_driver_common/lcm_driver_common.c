@@ -1474,7 +1474,13 @@ static void jac_lcm_init(void)
 	if (jac_mipi_cnt) {
 		jac_push_table(jac_mipi_table, jac_mipi_cnt, 1);
 	} else {
-		lvds_push_table(LCM_ID_PRIMARY, &lvds_init);
+		/*
+		 * LVDS panel: the stock lcm_init sends the bridge table to lcm_id 0 (LCM_ID_SECONDARY: "mov w0, wzr"
+		 * before "bl lvds_push_table" in the UJC201 stock kernel and in #72; Jancar source: same). The
+		 * UJC201 DT declares its only bridge client (lcm_bridge_ic@2d) with lcm_id = 0: with LCM_ID_PRIMARY
+		 * (LibreHU before 15/12/2026) the table went to no client.
+		 */
+		lvds_push_table(LCM_ID_SECONDARY, &lvds_init);
 	}
 	MDELAY(10);
 
