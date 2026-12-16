@@ -24,8 +24,10 @@ la source Jancar est un peu plus ancienne que ces firmwares, le binaire stock fa
 | 12 | Cameras | `imgsensor/src/ac8257/camera_hw/regulator/regulator.c` | surintensite des alimentations camera sans rapport AEE |
 | 13 | Tactile | voir [TOUCH.md](TOUCH.md) | Sitronix ST7123, Himax HX83102J, ILITEK 3.0.7 (pas dans le zip Jancar : ajoutes par LibreHU) |
 | 14 | Cameras | `imgsensor/.../tp2854_yuv/` | emplacement `tp2854_yuv` = recepteur AHD **TP2855** (4 voies), format des reglages Jancar |
+| 15 | Tactile | `input/touchscreen/mediatek/mtk_tpd.c` | 5 correctifs de robustesse du chargeur des pilotes tactiles |
+| 16 | Cameras | `misc/autochips/backcar/backcar.c` | marche arriere lue comme le stock ; broches absentes du DT ignorees |
 
-Chemins relatifs a `drivers/misc/mediatek/` sauf `i2c/`, `pinctrl/`, `mmc/`, `leds/`, `staging/` (sous `drivers/`)
+Chemins relatifs a `drivers/misc/mediatek/` sauf `i2c/`, `pinctrl/`, `mmc/`, `leds/`, `staging/`, `input/`, `misc/autochips/` (sous `drivers/`)
 et `include/`.
 
 ## 1. Veille : GPIO de la carte et signal vers la MCU
@@ -171,11 +173,60 @@ et le pilote TP9963 prend la main, comme avant.
 Le pilote TP9963 a aussi ete compare a la source Jancar : memes sequences de registres et meme sortie MIPI ; notre
 version (reconstruite depuis le binaire stock `#25`) correspond au stock, plus recent que la source. Rien a reprendre.
 
+## 14. Tactile : chargeur des pilotes (`mtk_tpd`)
+La file qui reveille le tactile a l'allumage de l'ecran est celle d'AutoChips, chez nous comme chez Jancar. Jancar a
+ajoute 5 correctifs de robustesse, absents des noyaux stock `#25` et `#72` ; ils sont repris, et nos ajouts restent
+(nouvel essai des pilotes quand aucun n'a repondu au demarrage, controleur garde eveille pour la touche power de la
+facade) :
+- `tpd_driver_remove` saute les entrees vides : l'entree 0 est vide sans pilote « generic » et `strcmp` sur son nom
+  (NULL) plantait le noyau (appele seulement a la sortie d'un pilote, ou si l'ajout du pilote ILITEK echoue) ;
+- `tpd_gpio_as_int` / `tpd_gpio_output` ne passent plus un etat pinctrl absent (lecture du DT ratee, pas d'etats de
+  reset avec `tpd-use-ext-gpio`) a pinctrl ;
+- `of_node_put` du noeud `mediatek,touch` (une reference perdue par pilote tactile au demarrage) ;
+- echec de `tpd_get_gpio_info` journalise ; `tpd` remis a NULL apres sa liberation.
+
+Corrige en plus par LibreHU :
+- `tpd_driver_add` : un pilote deja present est cherche dans toute la liste (une entree liberee laissait entrer le
+  meme pilote deux fois) et une liste pleine renvoie une erreur (avant : 0, pilote oublie sans message) ;
+- notification d'ecran sans donnees ignoree (deja le cas pour la relance des pilotes) ;
+- file `touch_resume` : si sa creation echoue, la file du systeme sert (avant : plantage au premier allumage) ;
+- hauteur de l'ecran lue dans la mauvaise variable quand elle vient de `CONFIG_LCM_HEIGHT` (bug MediaTek ; pas
+  compile pour l'UJC201, qui prend la taille de l'ecran) et plus de fuite memoire si cette lecture echoue ;
+- pilote FocalTech V3 : apres une sonde ratee, le pointeur global et les donnees du client I2C ne pointent plus sur
+  la memoire liberee.
+
+FocalTech : on garde `focaltech_touch_v3`. Le dossier `focaltech_touch` du zip est la V2.0 d'AutoChips (2017) avec 4
+correctifs ; le zip ne peut pas le compiler (son Kconfig n'a pas `TOUCHSCREEN_FTS`). Le stock a une V3.x plus recente
+(« V3.4 20211214 ») : 92 de ses 111 fonctions `fts_*` sont dans notre V3.0, 66 dans la V2.0. Les 19 qui manquent :
+mise a jour du firmware des FT8201AB et noeuds de reglage (stylet, taille du toucher, mode TA, controle des points).
+Le toucher lui-meme n'en depend pas. Source de la V3.4 introuvable.
+
+## 15. Cameras : marche arriere (`backcar`)
+Le HAL `backcar` du vendor (celui du stock) demande l'etat de la marche arriere par `IOCTL_BC_DETECTGPIO`. Dans les
+noyaux stock `#25` et `#72` comme dans la source Jancar, la reponse est : bit 0 = 1 quand la broche SDBC (GPIO2 dans le
+dtbo de l'UJC201) est a 0, rien d'autre. Notre noyau ne passait pas par le cas Jancar (`BUILD_JAC_BSP` n'est pose que
+pour le projet `ac8257_jac` ; le noyau de l'UJC201 est le projet `ac8257_demo`) et renvoyait 3 broches brutes (GPIO2,
+GPIO1, GPIO4), donc la polarite inverse. Avec `CONFIG_JANCAR_SOLUTION`, la reponse est maintenant celle du stock ; les
+autres cartes gardent le code d'AutoChips.
+
+Corrige aussi (le stock a les memes defauts) :
+- broches absentes du DT ignorees : `backcar_mcu_notify_gpio` est en commentaire dans le dtbo de l'UJC201 et chaque
+  `IOCTL_BC_GPIOINIT` / `IOCTL_MCU_BC_START_*` provoquait des avertissements gpiolib « invalid GPIO -2 » avec pile
+  d'appels (meme correctif que le noyau AC8227L) ; une broche SDBC absente donne « pas de marche arriere » ;
+- chaque broche n'est demandee qu'une fois (un HAL relance ecrivait 4 erreurs `-EBUSY`) ;
+- copie vers l'appli : `-EFAULT` en cas d'echec (avant : un nombre d'octets, pris pour un succes) ; plus de copie
+  vers l'adresse 0 a chaque mise en veille (appel interne depuis `backcar_suspend`) ;
+- memoire reservee de l'ARM2 : une lecture ratee du DT gardait les valeurs du noeud precedent (meme zone liberee
+  deux fois) ; seules les zones lues sont liberees ; reference du noeud `atc-wchdi-disp` rendue.
+
+Pas change (logique d'origine, a voir seulement si un symptome apparait) : l'attente de la reponse de l'ARM2
+(`IOCTL_FSC_NOTIFY_APP_READY`) n'a pas de delai maximal, et l'interruption de l'ARM2 peut lire le pointeur de la file
+d'attente pendant que l'appel se termine.
+
+A tester sur l'unite : camera de recul en marche arriere, puis retour a l'image normale au point mort.
+
 ## Pas repris (a decider)
-- overlay `UJC201_64.dts` (partition `dtbo`) : on garde celui de la partition stock ;
-- FocalTech : `focaltech_touch_v3` (nous) ou `focaltech_touch` (Jancar) ;
-- detection de la marche arriere : `sdbc` (Jancar) ou `hdbc` (nous), a verifier sur l'unite ;
-- `mtk_tpd` : relance de la detection du tactile, deux approches qui marchent.
+- overlay `UJC201_64.dts` (partition `dtbo`) : on garde celui de la partition stock.
 
 ## Verifier sur l'unite
 Apres une mise en veille et un reveil (contact coupe puis remis, mode SLEEP) :

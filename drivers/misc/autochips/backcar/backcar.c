@@ -122,71 +122,72 @@ static int backcar_mcu_gpio_num = -1;
 
 static DEFINE_MUTEX(g_ioctl_mutex);
 
+/*
+ * LibreHU: the stock code requested the four pins at every IOCTL_BC_GPIOINIT without checking them. A pin missing from
+ * the DT (backcar_mcu_notify_gpio is commented out in the stock UJC201 dtbo) is -ENOENT: gpiolib printed "invalid
+ * GPIO -2" with a stack dump for each call on it, and a second GPIOINIT (backcar HAL restarted) logged -EBUSY for
+ * every pin. Missing pins are skipped and each pin is requested once.
+ */
+static bool backcar_gpio_requested[4];
+
+static int backcar_gpio_request_input(int gpio, const char *label, bool *requested)
+{
+	if (!gpio_is_valid(gpio))
+		return -EINVAL;
+	if (*requested)
+		return 0;
+	if (gpio_request(gpio, label) < 0) {
+		BACKCAR_LOG(BACKCAR_ERR, "request %s gpio %d bc_failed\n", label, gpio);
+		return -EBUSY;
+	}
+	*requested = true;
+	if (0 != gpio_direction_input(gpio))
+		BACKCAR_LOG(BACKCAR_ERR, "set %s gpio direction input bc_failed\n", label);
+	return 1;
+}
+
 static void GPIO_Init(void)
 {
-	int ret = -1;
 	int cur_gpio_val = 0;
-	ret = gpio_request(backcar_sdbc_gpio_num, "BackCar_SDBC_GPIO");
-	if (ret < 0) {
-		BACKCAR_LOG(BACKCAR_ERR, "request backcar SDBC gpio bc_failed\n");
-		//return;
-	}
 
-	if (0 != gpio_direction_input(backcar_sdbc_gpio_num)) {
-		BACKCAR_LOG(BACKCAR_ERR, "set backcar SDBC gpio direction input bc_failed\n");
-		//return;
+	backcar_gpio_request_input(backcar_sdbc_gpio_num, "BackCar_SDBC_GPIO", &backcar_gpio_requested[0]);
+	backcar_gpio_request_input(backcar_hdbc_gpio_num, "BackCar_HDBC_GPIO", &backcar_gpio_requested[1]);
+	backcar_gpio_request_input(backcar_hdavm_gpio_num, "BackCar_HDAVM_GPIO", &backcar_gpio_requested[2]);
+	/* the MCU notify pin becomes an output that keeps its current level, as before (first request only) */
+	if (backcar_gpio_request_input(backcar_mcu_gpio_num, "BackCar_MCU_GPIO", &backcar_gpio_requested[3]) == 1) {
+		cur_gpio_val = gpio_get_value(backcar_mcu_gpio_num);
+		gpio_direction_output(backcar_mcu_gpio_num, cur_gpio_val);
 	}
+}
 
-	ret = gpio_request(backcar_hdbc_gpio_num, "BackCar_HDBC_GPIO");
-	if (ret < 0) {
-		BACKCAR_LOG(BACKCAR_ERR, "request backcar HDBC gpio bc_failed\n");
-		//return;
-	}
-
-	if (0 != gpio_direction_input(backcar_hdbc_gpio_num)) {
-		BACKCAR_LOG(BACKCAR_ERR, "set backcar HDBC gpio direction input bc_failed\n");
-		//return;
-	}
-
-	ret = gpio_request(backcar_hdavm_gpio_num, "BackCar_HDAVM_GPIO");
-	if (ret < 0) {
-		BACKCAR_LOG(BACKCAR_ERR, "request backcar HDAVM gpio bc_failed\n");
-		//return;
-	}
-
-	if (0 != gpio_direction_input(backcar_hdavm_gpio_num)) {
-		BACKCAR_LOG(BACKCAR_ERR, "set backcar HDAVM gpio direction input bc_failed\n");
-		//return;
-	}
-
-	ret = gpio_request(backcar_mcu_gpio_num, "BackCar_MCU_GPIO");
-	if (ret < 0) {
-		BACKCAR_LOG(BACKCAR_ERR, "request backcar mcu gpio bc_failed\n");
-		//return;
-	}
-
-	if (0 != gpio_direction_input(backcar_mcu_gpio_num)) {
-		BACKCAR_LOG(BACKCAR_ERR, "set backcar mcu gpio direction input bc_failed\n");
-		//return;
-	}
-	cur_gpio_val = gpio_get_value(backcar_mcu_gpio_num);
-	gpio_direction_output(backcar_mcu_gpio_num, cur_gpio_val);
+/* Level of a pin, 0 for a pin missing from the DT (no gpiolib WARNING at every poll). */
+static unsigned backcar_gpio_level(int gpio)
+{
+	return gpio_is_valid(gpio) ? !!gpio_get_value(gpio) : 0;
 }
 
 static unsigned GPIO_Get_value(void)
 {
-#ifndef BUILD_JAC_BSP
-	unsigned val_sdbc = !!gpio_get_value(backcar_sdbc_gpio_num);
-	unsigned val_hdbc = !!gpio_get_value(backcar_hdbc_gpio_num);
-	unsigned val_hdavm = !!gpio_get_value(backcar_hdavm_gpio_num);
-//    BACKCAR_LOG(BACKCAR_INFO,"lwn,not BUILD_JAC_BSP");
-#else
-    unsigned val_sdbc = 0;
-    unsigned val_hdavm = 0;
-	unsigned val_hdbc = !gpio_get_value(backcar_hdbc_gpio_num);
-//    BACKCAR_LOG(BACKCAR_INFO,"lwn,BUILD_JAC_BSP");
-#endif
+#if defined(CONFIG_JANCAR_SOLUTION)
+	/*
+	 * Jancar (sources of 04/12/2026, and the stock UJC201 kernels #25 and #72: backcar_ioctl reads the SDBC pin then
+	 * returns "value == 0"): reverse gear = SDBC pin low, bit 0 only. The stock backcar HAL of the vendor partition
+	 * reads this answer. Our UJC201 build is project ac8257_demo, so BUILD_JAC_BSP below is not set for it.
+	 */
+	if (!gpio_is_valid(backcar_sdbc_gpio_num))
+		return 0;
+	return !backcar_gpio_level(backcar_sdbc_gpio_num);
+#elif !defined(BUILD_JAC_BSP)
+	unsigned val_sdbc = backcar_gpio_level(backcar_sdbc_gpio_num);
+	unsigned val_hdbc = backcar_gpio_level(backcar_hdbc_gpio_num);
+	unsigned val_hdavm = backcar_gpio_level(backcar_hdavm_gpio_num);
+
 	return ((val_hdavm << 2) | (val_hdbc << 1) | (val_sdbc << 0));
+#else
+	unsigned val_hdbc = gpio_is_valid(backcar_hdbc_gpio_num) ? !backcar_gpio_level(backcar_hdbc_gpio_num) : 0;
+
+	return (val_hdbc << 1);
+#endif
 }
 
 #ifdef CONFIG_ATC_ARM2_ENABLE
@@ -233,8 +234,10 @@ static int get_rsv_mem_info(void)
 	if (node) {
 		if (of_property_read_u32_array(node, "reg", (u32 *)property, 4)) {
 			BACKCAR_LOG(BACKCAR_ERR, "get di out reserved memory node reg info bc_fail\n");
+			of_node_put(node);
 			return -1;
 		}
+		of_node_put(node);	/* LibreHU: one reference leaked per IOCTL_GET_RSV_MEM_INFO */
 		g_info.start_addr = property[1];
 		g_info.size = property[3];
 		BACKCAR_LOG(BACKCAR_INFO, "di out buffer pa:%x, size:%x\n", g_info.start_addr,g_info.size);
@@ -375,9 +378,13 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 #endif
 #ifdef CONFIG_MEMBLK_RELEASE_POLICY
 			if(!is_free_reserved_memory){
-				free_memblock_runtime((phys_addr_t)backcar_ui_base_pa,(phys_addr_t)vramsize);
-				free_memblock_runtime((phys_addr_t)backcar_mdp_base_pa,(phys_addr_t)backcar_mdp_size);
-				free_memblock_runtime((phys_addr_t)backcar_isp_base_pa,(phys_addr_t)backcar_isp_mem_size);
+				/* LibreHU: only the areas read from the DT (probe left them at 0 otherwise) */
+				if (backcar_ui_base_pa && vramsize)
+					free_memblock_runtime((phys_addr_t)backcar_ui_base_pa,(phys_addr_t)vramsize);
+				if (backcar_mdp_base_pa && backcar_mdp_size)
+					free_memblock_runtime((phys_addr_t)backcar_mdp_base_pa,(phys_addr_t)backcar_mdp_size);
+				if (backcar_isp_base_pa && backcar_isp_mem_size)
+					free_memblock_runtime((phys_addr_t)backcar_isp_base_pa,(phys_addr_t)backcar_isp_mem_size);
 				is_free_reserved_memory = true;
 				BACKCAR_LOG(BACKCAR_INFO, "free arm2 reserved memory done\n");
 			}else{
@@ -387,9 +394,13 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 #ifdef CONFIG_ATC_ARM2_ENABLE
 			remove_wait_queue(&wait_queue_head, &cur_wait_queue);
 			set_current_state(TASK_RUNNING);
-			ret = copy_to_user(argp, &g_arm2backcarstatus, sizeof(unsigned));
-			if (ret != 0) {
+			/*
+			 * LibreHU: backcar_suspend() calls this ioctl with no user buffer (the copy to address 0 failed and
+			 * logged an error at each suspend), and a failed copy returned a byte count instead of an error.
+			 */
+			if (argp && copy_to_user(argp, &g_arm2backcarstatus, sizeof(unsigned))) {
 				BACKCAR_LOG(BACKCAR_ERR, "copy arm2 backcar status to userspace bc_failed\n");
+				ret = -EFAULT;
 			}
 			g_ioctlwaitq = NULL;
 #endif
@@ -405,9 +416,9 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 		case IOCTL_BC_DETECTGPIO:
 		{
 			gpio_value = GPIO_Get_value();
-			ret = copy_to_user(argp, &gpio_value, sizeof(gpio_value));
-			if (ret != 0) {
+			if (copy_to_user(argp, &gpio_value, sizeof(gpio_value))) {
 				BACKCAR_LOG(BACKCAR_ERR, "copy gpio status to userspace bc_failed\n");
+				ret = -EFAULT;
 			}
 		}
 		break;
@@ -421,6 +432,9 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 
 		case IOCTL_MCU_BC_START_SUCCESS:
 		{
+			/* LibreHU: no MCU notify pin in the stock UJC201 dtbo (gpiolib WARNING twice per call) */
+			if (!gpio_is_valid(backcar_mcu_gpio_num))
+				break;
 			gpio_set_value_cansleep(backcar_mcu_gpio_num, BACKCAR_NOTIFY_MCU_GPIO_HIGH);
 			BACKCAR_LOG(BACKCAR_INFO, "MCU Test: current gpio number = %d, gpio value = %d\n", backcar_mcu_gpio_num, gpio_get_value(backcar_mcu_gpio_num));
 
@@ -428,6 +442,8 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 		break;
 		case IOCTL_MCU_BC_START_STOP:
 		{
+			if (!gpio_is_valid(backcar_mcu_gpio_num))
+				break;
 			gpio_set_value_cansleep(backcar_mcu_gpio_num, BACKCAR_NOTIFY_MCU_GPIO_LOW);
 			BACKCAR_LOG(BACKCAR_INFO, "MCU Test: current gpio number = %d, gpio value = %d\n", backcar_mcu_gpio_num, gpio_get_value(backcar_mcu_gpio_num));
 		}
@@ -519,7 +535,7 @@ static int backcar_probe(struct platform_device * pdev)
 {
 	int ret = 0;
 #ifdef CONFIG_MEMBLK_RELEASE_POLICY
-	unsigned int property[4];
+	unsigned int property[4] = {0};
 #endif
 	BACKCAR_LOG(BACKCAR_INFO, "enter\n");
 
@@ -532,6 +548,8 @@ static int backcar_probe(struct platform_device * pdev)
 	arm2_backcar_ui_node = of_find_compatible_node(NULL, NULL, "autochips,arm2-backcar-ui");
 
 	if(arm2_backcar_ui_node){
+		/* LibreHU: a failed read kept the values of the previous node (the same area freed twice) */
+		memset(property, 0, sizeof(property));
 		if(of_property_read_u32_array(arm2_backcar_ui_node, "reg", (u32 *)property, 4)) {
 			BACKCAR_LOG(BACKCAR_ERR, "[autochips] get arm2 backcar ui reserved memory node reg info fail\n");
 		}
@@ -545,6 +563,7 @@ static int backcar_probe(struct platform_device * pdev)
 	arm2_backcar_mdp_node = of_find_compatible_node(NULL, NULL, "autochips,mdp");
 
 	if(arm2_backcar_mdp_node){
+		memset(property, 0, sizeof(property));
 		if(of_property_read_u32_array(arm2_backcar_mdp_node, "reg", (u32 *)property, 4)) {
 			BACKCAR_LOG(BACKCAR_INFO, "[autochips] get arm2 backcar mdp reserved memory node reg info fail\n");
 		}
@@ -557,6 +576,7 @@ static int backcar_probe(struct platform_device * pdev)
 
 	arm2_backcar_isp_node = of_find_compatible_node(NULL, NULL, "autochips,isp");
 	if(arm2_backcar_isp_node){
+		memset(property, 0, sizeof(property));
 		if(of_property_read_u32_array(arm2_backcar_isp_node, "reg", (u32 *)property, 4)) {
 			BACKCAR_LOG(BACKCAR_INFO, "[autochips] get arm2 backcar isp reserved memory node reg info fail\n");
 		}
