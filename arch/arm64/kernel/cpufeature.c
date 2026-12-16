@@ -814,8 +814,12 @@ static bool unmap_kernel_at_el0(const struct arm64_cpu_capabilities *entry,
 		return __kpti_forced > 0;
 	}
 
-	/* Useful for KASLR robustness */
-	if (IS_ENABLED(CONFIG_RANDOMIZE_BASE))
+	/*
+	 * Useful for KASLR robustness. LibreHU: only when the kernel was really randomized, as upstream
+	 * (kaslr_requires_kpti()): without a seed from the bootloader the offset is 0, and KPTI only cost time on
+	 * the Cortex-A53, which is not affected by Meltdown (kpti_safe_list). "kpti=1" still forces it.
+	 */
+	if (IS_ENABLED(CONFIG_RANDOMIZE_BASE) && kaslr_offset() > 0)
 		return true;
 
 	/* Don't force KPTI for CPUs that are not vulnerable */

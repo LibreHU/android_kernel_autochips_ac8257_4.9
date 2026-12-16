@@ -221,7 +221,12 @@ struct bpf_prog *bpf_patch_insn_single(struct bpf_prog *prog, u32 off,
 
 #ifdef CONFIG_BPF_JIT
 /* All BPF JIT sysctl knobs here. */
-int bpf_jit_enable   __read_mostly = IS_BUILTIN(CONFIG_BPF_JIT_ALWAYS_ON);
+/*
+ * LibreHU: JIT on by default when built (Android 9 never writes net.core.bpf_jit_enable): seccomp filters, run at
+ * every system call of an app, and the eBPF programs of netd. A program the JIT cannot translate still runs in the
+ * interpreter (no CONFIG_BPF_JIT_ALWAYS_ON).
+ */
+int bpf_jit_enable   __read_mostly = IS_BUILTIN(CONFIG_BPF_JIT);
 int bpf_jit_harden   __read_mostly;
 long bpf_jit_limit   __read_mostly;
 long bpf_jit_limit_max __read_mostly;
