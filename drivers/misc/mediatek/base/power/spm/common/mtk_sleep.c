@@ -39,6 +39,7 @@
 #include <mtk_lp_dts.h>
 
 #include <linux/gpio.h>
+#include <linux/gpio/consumer.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 
@@ -57,7 +58,10 @@
  *   (Jancar repeats them at every suspend and resume and never releases the node);
  * - a pin found in a function mode (not GPIO) is put back in that mode on resume, instead of
  *   staying a GPIO driven high after the first suspend;
- * - no debug banners in the kernel log.
+ * - no debug banners in the kernel log;
+ * - (audit of 16/12) the DT lookups and gpio_request() run in the .begin callback (process context), not in
+ *   .enter with interrupts off; on resume each board pin gets back the direction and level it had before the
+ *   suspend (Jancar drove them all high, which also powered what was off); the MCU pin still goes high.
  * The GPIOs are requested at the first suspend, not at boot: requesting a GPIO switches its pin to
  * GPIO mode, and pins 82 / 83 are the I2C0 pins (switched to GPIO mode by i2c-mtk during suspend).
  */
@@ -76,6 +80,8 @@ static struct {
 	int gpio;	/* gpiolib number, -1 when the pin is not in the DT */
 	s8 func_mode;	/* function mode to restore on resume, -1 when the pin was a GPIO */
 	s8 gpio_mode;
+	s8 was_input;	/* before the suspend: 1 input, 0 output, -1 unknown */
+	s8 was_value;	/* level before the suspend, -1 unknown */
 } jancar_sleep_gpio[JANCAR_SLEEP_NR];
 static bool jancar_sleep_gpio_ready;
 
@@ -129,10 +135,49 @@ static void jancar_sleep_gpio_set(int first, int nr, int value)
 	}
 }
 
+/* the board pins (not the MCU one): direction and level before they are driven low */
+static void jancar_sleep_gpio_save(void)
+{
+	int i;
+
+	for (i = 0; i < JANCAR_SLEEP_NR - 1; i++) {
+		int gpio = jancar_sleep_gpio[i].gpio, dir;
+
+		jancar_sleep_gpio[i].was_input = -1;
+		jancar_sleep_gpio[i].was_value = -1;
+		if (gpio < 0 || jancar_sleep_gpio[i].func_mode >= 0)
+			continue;
+		dir = gpiod_get_direction(gpio_to_desc(gpio));
+		jancar_sleep_gpio[i].was_input = dir < 0 ? -1 : dir > 0;
+		jancar_sleep_gpio[i].was_value = gpio_get_value(gpio) ? 1 : 0;
+	}
+}
+
+static void jancar_sleep_gpio_restore(void)
+{
+	int i;
+
+	for (i = 0; i < JANCAR_SLEEP_NR - 1; i++) {
+		int gpio = jancar_sleep_gpio[i].gpio;
+
+		if (gpio < 0)
+			continue;
+		if (jancar_sleep_gpio[i].func_mode >= 0) {
+			jancar_sleep_gpio_set(i, 1, 1);	/* back to its function mode */
+			continue;
+		}
+		if (jancar_sleep_gpio[i].was_input == 1)
+			gpio_direction_input(gpio);
+		else
+			gpio_direction_output(gpio, jancar_sleep_gpio[i].was_value != 0);	/* unknown: high, as Jancar */
+	}
+}
+
 static void jancar_sleep_enter(void)
 {
 	if (!jancar_sleep_gpio_ready)
-		jancar_sleep_gpio_init();
+		return;	/* .begin did not run */
+	jancar_sleep_gpio_save();
 	jancar_sleep_gpio_set(0, JANCAR_SLEEP_NR - 1, 0);	/* board GPIOs low */
 	jancar_sleep_gpio_set(JANCAR_SLEEP_NR - 1, 1, 0);	/* MCU: SoC asleep */
 }
@@ -142,7 +187,7 @@ static void jancar_sleep_finish(void)
 	if (!jancar_sleep_gpio_ready)
 		return;
 	jancar_sleep_gpio_set(JANCAR_SLEEP_NR - 1, 1, 1);	/* MCU: SoC awake */
-	jancar_sleep_gpio_set(0, JANCAR_SLEEP_NR - 1, 1);	/* board GPIOs high */
+	jancar_sleep_gpio_restore();				/* board GPIOs as before */
 }
 static DEFINE_SPINLOCK(slp_lock);
 
@@ -171,6 +216,10 @@ static int slp_suspend_ops_begin(suspend_state_t state)
 			spm_get_is_cpu_pdn(), spm_get_is_infra_pdn());
 
 	slp_wake_reason = WR_NONE;
+
+	/* LibreHU: DT lookups and gpio_request() here, in process context (they ran in .enter, interrupts off) */
+	if (!jancar_sleep_gpio_ready)
+		jancar_sleep_gpio_init();
 
 	return 0;
 }
