@@ -1143,10 +1143,9 @@ struct disp_lcm_handle *disp_lcm_probe(char *plcm_name,
 		return NULL;
 	}
 
-	plcm = kzalloc(sizeof(uint8_t *) *
-		sizeof(struct disp_lcm_handle), GFP_KERNEL);
-	lcm_param = kzalloc(sizeof(uint8_t *) * sizeof(struct LCM_PARAMS),
-		GFP_KERNEL);
+	/* LibreHU: sizeof(struct), it was multiplied by the size of a pointer (8 times too much) */
+	plcm = kzalloc(sizeof(struct disp_lcm_handle), GFP_KERNEL);
+	lcm_param = kzalloc(sizeof(struct LCM_PARAMS), GFP_KERNEL);
 	if (plcm && lcm_param) {
 		plcm->params = lcm_param;
 		plcm->drv = lcm_drv;
@@ -1255,10 +1254,9 @@ struct disp_lcm_handle *disp_ext_lcm_probe(char *plcm_name,
 		return NULL;
 	}
 
-	plcm = kzalloc(sizeof(uint8_t *) *
-		sizeof(struct disp_lcm_handle), GFP_KERNEL);
-	lcm_param = kzalloc(sizeof(uint8_t *) * sizeof(struct LCM_PARAMS),
-		GFP_KERNEL);
+	/* LibreHU: sizeof(struct), it was multiplied by the size of a pointer (8 times too much) */
+	plcm = kzalloc(sizeof(struct disp_lcm_handle), GFP_KERNEL);
+	lcm_param = kzalloc(sizeof(struct LCM_PARAMS), GFP_KERNEL);
 	if (plcm && lcm_param) {
 		plcm->params = lcm_param;
 		plcm->drv = lcm_drv;

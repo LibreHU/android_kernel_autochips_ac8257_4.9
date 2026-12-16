@@ -564,6 +564,10 @@ static int di_probe(struct platform_device *pdev)
 	}
 
 	ret = misc_register(&di_dev);
+	if (ret) {	/* LibreHU: was ignored */
+		VDO_LOG(VDO_LOG_LVL_ERR, "misc_register failed %d\r\n", ret);
+		return ret;
+	}
 
 	bringupinit3365();
 	VDO_LOG(VDO_LOG_LVL_INFO, "bringupinit3365 end \r\n");
@@ -586,6 +590,7 @@ static int di_probe(struct platform_device *pdev)
 	pri_dev->timeline_in = timeline_create("di_fence_input");
 	if (!pri_dev->timeline_in) {
 		VDO_LOG(VDO_LOG_LVL_ERR, "no memory to alloc \n");
+		kfree(pri_dev);	/* LibreHU: was leaked */
 		return -ENOMEM;
 	}
 
@@ -594,6 +599,8 @@ static int di_probe(struct platform_device *pdev)
 	pri_dev->timeline_out = timeline_create("di_fence_out");
 	if (!pri_dev->timeline_out) {
 		VDO_LOG(VDO_LOG_LVL_ERR, "no memory to alloc \n");
+		timeline_destroy(pri_dev->timeline_in);	/* LibreHU: were leaked */
+		kfree(pri_dev);
 		return -ENOMEM;
 	}
 

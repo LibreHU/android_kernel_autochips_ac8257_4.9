@@ -1786,13 +1786,13 @@ bool MTZ_IOControl(int context, int code, u8 *pInBuffer, int inSize, u8 *pOutBuf
 
 
 	case IOCTL_MZ_FLUSH:
-		if (pInBuffer)
+		if (pInBuffer && inSize >= (int)sizeof(int))
 			fgBlock = *(int *) pInBuffer;
 		u4Ret = MetaZone_Flush(fgBlock);
 		break;
 
 	case IOCTL_MZ_FACTORY_REST:
-		if (pInBuffer)
+		if (pInBuffer && inSize >= (int)sizeof(int))
 			fgBlock = *(int *) pInBuffer;
 		u4Ret = MetaZone_Factory_Rest();
 		break;
@@ -1868,6 +1868,15 @@ static long mtz_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	***** cann't use userspace pointer address(arg),modify code  *
 	**** by Hui Yang @ 2018.03.08                                     ****
 	************************************************/
+
+	/*
+	 * LibreHU: a buffer of size 0 kept the user pointer, which MTZ_IOControl() then read as a kernel pointer
+	 * (IOCTL_MZ_FLUSH, IOCTL_MZ_FACTORY_REST: an oops with PAN).
+	 */
+	if (!win_ioctl.InSize)
+		win_ioctl.pInBuf = NULL;
+	if (!win_ioctl.OutSize)
+		win_ioctl.pOutBuf = NULL;
 
 	//if ((win_ioctl.InSize) && (((WIN32_IOCTL_DATA*)arg)->pInBuf)){
 	if ((win_ioctl.InSize) && (win_ioctl.pInBuf)){

@@ -83,7 +83,9 @@ void __init ac8257_early_pstore_console_init(void)
 	early_mapped = true;
 	data_size = CONFIG_PSTORE_CONSOLE_SIZE - sizeof(*buf);
 	/* Keep what the previous boot left (it shows before this boot's log), unless invalid. */
-	if (buf->sig != PERSISTENT_RAM_SIG || buf->size > data_size || buf->start > buf->size) {
+	/* start == data_size would make ac8257_epc_copy() loop forever (no room before the wrap) */
+	if (buf->sig != PERSISTENT_RAM_SIG || buf->size > data_size || buf->start > buf->size ||
+	    buf->start >= data_size) {
 		buf->sig = PERSISTENT_RAM_SIG;
 		buf->start = 0;
 		buf->size = 0;

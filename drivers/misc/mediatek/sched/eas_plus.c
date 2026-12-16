@@ -273,7 +273,7 @@ static ssize_t store_stune_task_thresh_knob(struct kobject *kobj,
 	int val = 0;
 
 	if (sscanf(buf, "%iu", &val) != 0) {
-		if (val < 1024 || val >= 0)
+		if (val >= 0 && val < 1024)	/* LibreHU: was ||, always true */
 			stune_task_threshold = val;
 	}
 
