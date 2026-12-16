@@ -96,17 +96,7 @@ struct memory_info {
 
 /************    [internal variables]    ***********************/
 #ifdef CONFIG_ATC_ARM2_ENABLE
-/*
- * LibreHU: IOCTL_FSC_NOTIFY_APP_READY waits for MSG_ARM2_RESPONSE, the answer of the ARM2 to
- * MSG_ANDROID_APP_READY, and then treats the ARM2 as stopped (ISP / CMDQ clocks off, reserved memory released).
- * It used a wait queue on the ioctl stack, published through a pointer read by the interrupt handler without a
- * lock, and a single schedule() without a condition: any ARM2 message of the backcar module (not only the
- * response) or any other wake-up ended the wait, and an interrupt between remove_wait_queue() and the pointer
- * reset on the signal path woke a stack frame already gone. Static wait queue, explicit condition set only by
- * MSG_ARM2_RESPONSE.
- */
-static DECLARE_WAIT_QUEUE_HEAD(arm2_resp_wq);
-static bool arm2_resp_received;
+static wait_queue_head_t *g_ioctlwaitq = NULL;
 static unsigned g_arm2backcarstatus = ARM2_STATUS_UNKNOWN;
 #endif
 
@@ -132,77 +122,72 @@ static int backcar_mcu_gpio_num = -1;
 
 static DEFINE_MUTEX(g_ioctl_mutex);
 
+/*
+ * LibreHU: the stock code requested the four pins at every IOCTL_BC_GPIOINIT without checking them. A pin missing from
+ * the DT (backcar_mcu_notify_gpio is commented out in the stock UJC201 dtbo) is -ENOENT: gpiolib printed "invalid
+ * GPIO -2" with a stack dump for each call on it, and a second GPIOINIT (backcar HAL restarted) logged -EBUSY for
+ * every pin. Missing pins are skipped and each pin is requested once.
+ */
+static bool backcar_gpio_requested[4];
+
+static int backcar_gpio_request_input(int gpio, const char *label, bool *requested)
+{
+	if (!gpio_is_valid(gpio))
+		return -EINVAL;
+	if (*requested)
+		return 0;
+	if (gpio_request(gpio, label) < 0) {
+		BACKCAR_LOG(BACKCAR_ERR, "request %s gpio %d bc_failed\n", label, gpio);
+		return -EBUSY;
+	}
+	*requested = true;
+	if (0 != gpio_direction_input(gpio))
+		BACKCAR_LOG(BACKCAR_ERR, "set %s gpio direction input bc_failed\n", label);
+	return 1;
+}
+
 static void GPIO_Init(void)
 {
-	int ret = -1;
 	int cur_gpio_val = 0;
-	ret = gpio_request(backcar_sdbc_gpio_num, "BackCar_SDBC_GPIO");
-	if (ret < 0) {
-		BACKCAR_LOG(BACKCAR_ERR, "request backcar SDBC gpio bc_failed\n");
-		//return;
-	}
 
-	if (0 != gpio_direction_input(backcar_sdbc_gpio_num)) {
-		BACKCAR_LOG(BACKCAR_ERR, "set backcar SDBC gpio direction input bc_failed\n");
-		//return;
+	backcar_gpio_request_input(backcar_sdbc_gpio_num, "BackCar_SDBC_GPIO", &backcar_gpio_requested[0]);
+	backcar_gpio_request_input(backcar_hdbc_gpio_num, "BackCar_HDBC_GPIO", &backcar_gpio_requested[1]);
+	backcar_gpio_request_input(backcar_hdavm_gpio_num, "BackCar_HDAVM_GPIO", &backcar_gpio_requested[2]);
+	/* the MCU notify pin becomes an output that keeps its current level, as before (first request only) */
+	if (backcar_gpio_request_input(backcar_mcu_gpio_num, "BackCar_MCU_GPIO", &backcar_gpio_requested[3]) == 1) {
+		cur_gpio_val = gpio_get_value(backcar_mcu_gpio_num);
+		gpio_direction_output(backcar_mcu_gpio_num, cur_gpio_val);
 	}
+}
 
-	ret = gpio_request(backcar_hdbc_gpio_num, "BackCar_HDBC_GPIO");
-	if (ret < 0) {
-		BACKCAR_LOG(BACKCAR_ERR, "request backcar HDBC gpio bc_failed\n");
-		//return;
-	}
-
-	if (0 != gpio_direction_input(backcar_hdbc_gpio_num)) {
-		BACKCAR_LOG(BACKCAR_ERR, "set backcar HDBC gpio direction input bc_failed\n");
-		//return;
-	}
-
-	ret = gpio_request(backcar_hdavm_gpio_num, "BackCar_HDAVM_GPIO");
-	if (ret < 0) {
-		BACKCAR_LOG(BACKCAR_ERR, "request backcar HDAVM gpio bc_failed\n");
-		//return;
-	}
-
-	if (0 != gpio_direction_input(backcar_hdavm_gpio_num)) {
-		BACKCAR_LOG(BACKCAR_ERR, "set backcar HDAVM gpio direction input bc_failed\n");
-		//return;
-	}
-
-	/*
-	 * LibreHU: the UJC201 device tree has no backcar_mcu_notify_gpio (-ENOENT): gpio_request(-2) only gave an
-	 * "invalid GPIO -2" warning with a backtrace at each ioctl (4.9 as well).
-	 */
-	if (!gpio_is_valid(backcar_mcu_gpio_num))
-		return;
-	ret = gpio_request(backcar_mcu_gpio_num, "BackCar_MCU_GPIO");
-	if (ret < 0) {
-		BACKCAR_LOG(BACKCAR_ERR, "request backcar mcu gpio bc_failed\n");
-		//return;
-	}
-
-	if (0 != gpio_direction_input(backcar_mcu_gpio_num)) {
-		BACKCAR_LOG(BACKCAR_ERR, "set backcar mcu gpio direction input bc_failed\n");
-		//return;
-	}
-	cur_gpio_val = gpio_get_value(backcar_mcu_gpio_num);
-	gpio_direction_output(backcar_mcu_gpio_num, cur_gpio_val);
+/* Level of a pin, 0 for a pin missing from the DT (no gpiolib WARNING at every poll). */
+static unsigned backcar_gpio_level(int gpio)
+{
+	return gpio_is_valid(gpio) ? !!gpio_get_value(gpio) : 0;
 }
 
 static unsigned GPIO_Get_value(void)
 {
-#ifndef BUILD_JAC_BSP
-	unsigned val_sdbc = !!gpio_get_value(backcar_sdbc_gpio_num);
-	unsigned val_hdbc = !!gpio_get_value(backcar_hdbc_gpio_num);
-	unsigned val_hdavm = !!gpio_get_value(backcar_hdavm_gpio_num);
-//    BACKCAR_LOG(BACKCAR_INFO,"lwn,not BUILD_JAC_BSP");
-#else
-    unsigned val_sdbc = 0;
-    unsigned val_hdavm = 0;
-	unsigned val_hdbc = !gpio_get_value(backcar_hdbc_gpio_num);
-//    BACKCAR_LOG(BACKCAR_INFO,"lwn,BUILD_JAC_BSP");
-#endif
+#if defined(CONFIG_JANCAR_SOLUTION)
+	/*
+	 * Jancar (sources of 04/12/2026, and the stock UJC201 kernels #25 and #72: backcar_ioctl reads the SDBC pin then
+	 * returns "value == 0"): reverse gear = SDBC pin low, bit 0 only. The stock backcar HAL of the vendor partition
+	 * reads this answer. Our UJC201 build is project ac8257_demo, so BUILD_JAC_BSP below is not set for it.
+	 */
+	if (!gpio_is_valid(backcar_sdbc_gpio_num))
+		return 0;
+	return !backcar_gpio_level(backcar_sdbc_gpio_num);
+#elif !defined(BUILD_JAC_BSP)
+	unsigned val_sdbc = backcar_gpio_level(backcar_sdbc_gpio_num);
+	unsigned val_hdbc = backcar_gpio_level(backcar_hdbc_gpio_num);
+	unsigned val_hdavm = backcar_gpio_level(backcar_hdavm_gpio_num);
+
 	return ((val_hdavm << 2) | (val_hdbc << 1) | (val_sdbc << 0));
+#else
+	unsigned val_hdbc = gpio_is_valid(backcar_hdbc_gpio_num) ? !backcar_gpio_level(backcar_hdbc_gpio_num) : 0;
+
+	return (val_hdbc << 1);
+#endif
 }
 
 #ifdef CONFIG_ATC_ARM2_ENABLE
@@ -225,11 +210,10 @@ static irqreturn_t backcar_isr_handler(int irq, void *dev_id)
 		}
 	}
 
-	if (u4MessageID == MSG_ARM2_RESPONSE) {
-		WRITE_ONCE(arm2_resp_received, true);
-		wake_up(&arm2_resp_wq);
-	} else {
-		BACKCAR_LOG(BACKCAR_INFO, "ARM2 message %u is not the response to APP_READY\n", u4MessageID);
+	if (NULL != g_ioctlwaitq) {
+		wake_up(g_ioctlwaitq);
+	}else{
+		BACKCAR_LOG(BACKCAR_WARNING, "g_ioctlwaitq has been waked. but not by arm2 msg\n");
 	}
 
 	BACKCAR_LOG(BACKCAR_INFO, "leave and arm2 backcar status is %d\n",g_arm2backcarstatus);
@@ -250,8 +234,10 @@ static int get_rsv_mem_info(void)
 	if (node) {
 		if (of_property_read_u32_array(node, "reg", (u32 *)property, 4)) {
 			BACKCAR_LOG(BACKCAR_ERR, "get di out reserved memory node reg info bc_fail\n");
+			of_node_put(node);
 			return -1;
 		}
+		of_node_put(node);	/* LibreHU: one reference leaked per IOCTL_GET_RSV_MEM_INFO */
 		g_info.start_addr = property[1];
 		g_info.size = property[3];
 		BACKCAR_LOG(BACKCAR_INFO, "di out buffer pa:%x, size:%x\n", g_info.start_addr,g_info.size);
@@ -290,21 +276,6 @@ extern void isp_larb_clock_off(void);
 
 #ifdef CONFIG_MEMBLK_RELEASE_POLICY
 extern int free_memblock_runtime(phys_addr_t phy_addr,phys_addr_t size);
-extern int pseudo_release_reserved_mva(phys_addr_t pa);
-
-/*
- * LibreHU: pseudo_m4u maps the ARM2 reserved regions in the M4U with MVA = PA; unmap them (and wait for the TLB)
- * before their pages go back to the page allocator, so that no multimedia master can reach them afterwards.
- */
-static void backcar_free_arm2_region(phys_addr_t pa, phys_addr_t size)
-{
-	int ret = pseudo_release_reserved_mva(pa);
-
-	if (ret && ret != -ENOENT)
-		BACKCAR_LOG(BACKCAR_ERR, "M4U release of 0x%llx failed (%d), region kept\n", (unsigned long long)pa, ret);
-	else
-		free_memblock_runtime(pa, size);
-}
 #endif
 
 #ifdef CONFIG_ATC_ARM2_ENABLE
@@ -323,6 +294,10 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 	u_long size = 0;
 	int ret = 0;
 	unsigned gpio_value = 0;
+#ifdef CONFIG_ATC_ARM2_ENABLE
+	wait_queue_head_t wait_queue_head;
+	DECLARE_WAITQUEUE(cur_wait_queue, current);
+#endif
 
 	if (cmd != IOCTL_BC_DETECTGPIO) {
 		//BACKCAR_LOG(BACKCAR_INFO, "cmd = 0x%x\n", cmd);
@@ -355,7 +330,10 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 				break;
 			}
 #ifdef CONFIG_ATC_ARM2_ENABLE
-			WRITE_ONCE(arm2_resp_received, false);
+			init_waitqueue_head(&wait_queue_head);
+			add_wait_queue(&wait_queue_head, &cur_wait_queue);
+			g_ioctlwaitq = &wait_queue_head;
+			set_current_state(TASK_INTERRUPTIBLE);
 
 			BACKCAR_LOG(BACKCAR_INFO, "Inform Arm2, Arm1 Backcar apk is ready\n");
 			#ifdef CONFIG_PM_WAKELOCKS
@@ -365,8 +343,14 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 			#endif
 			backcar_send_message(MSG_COMBINE(MODULE_BCAR, MSG_ANDROID_APP_READY),0,0,0);
 			BACKCAR_LOG(BACKCAR_INFO, "wait arm2 interrupt before schedule\n");
-			if (wait_event_interruptible(arm2_resp_wq, READ_ONCE(arm2_resp_received))) {
+			schedule();
+			BACKCAR_LOG(BACKCAR_INFO, "wait arm2 interrupt after schedule\n");
+
+			if (signal_pending(current)) {
 				BACKCAR_LOG(BACKCAR_WARNING, "interrupted by system signal\n");
+				remove_wait_queue(&wait_queue_head, &cur_wait_queue);
+				set_current_state(TASK_RUNNING);
+				g_ioctlwaitq = NULL;
 				ret = -ERESTARTSYS;
 				#ifdef CONFIG_PM_WAKELOCKS
 				__pm_relax(&bc_wake_lock);
@@ -394,9 +378,13 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 #endif
 #ifdef CONFIG_MEMBLK_RELEASE_POLICY
 			if(!is_free_reserved_memory){
-				backcar_free_arm2_region((phys_addr_t)backcar_ui_base_pa,(phys_addr_t)vramsize);
-				backcar_free_arm2_region((phys_addr_t)backcar_mdp_base_pa,(phys_addr_t)backcar_mdp_size);
-				backcar_free_arm2_region((phys_addr_t)backcar_isp_base_pa,(phys_addr_t)backcar_isp_mem_size);
+				/* LibreHU: only the areas read from the DT (probe left them at 0 otherwise) */
+				if (backcar_ui_base_pa && vramsize)
+					free_memblock_runtime((phys_addr_t)backcar_ui_base_pa,(phys_addr_t)vramsize);
+				if (backcar_mdp_base_pa && backcar_mdp_size)
+					free_memblock_runtime((phys_addr_t)backcar_mdp_base_pa,(phys_addr_t)backcar_mdp_size);
+				if (backcar_isp_base_pa && backcar_isp_mem_size)
+					free_memblock_runtime((phys_addr_t)backcar_isp_base_pa,(phys_addr_t)backcar_isp_mem_size);
 				is_free_reserved_memory = true;
 				BACKCAR_LOG(BACKCAR_INFO, "free arm2 reserved memory done\n");
 			}else{
@@ -404,10 +392,17 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 			}
 #endif
 #ifdef CONFIG_ATC_ARM2_ENABLE
-			ret = copy_to_user(argp, &g_arm2backcarstatus, sizeof(unsigned));
-			if (ret != 0) {
+			remove_wait_queue(&wait_queue_head, &cur_wait_queue);
+			set_current_state(TASK_RUNNING);
+			/*
+			 * LibreHU: backcar_suspend() calls this ioctl with no user buffer (the copy to address 0 failed and
+			 * logged an error at each suspend), and a failed copy returned a byte count instead of an error.
+			 */
+			if (argp && copy_to_user(argp, &g_arm2backcarstatus, sizeof(unsigned))) {
 				BACKCAR_LOG(BACKCAR_ERR, "copy arm2 backcar status to userspace bc_failed\n");
+				ret = -EFAULT;
 			}
+			g_ioctlwaitq = NULL;
 #endif
 
 			mutex_unlock(&g_ioctl_mutex);
@@ -421,9 +416,9 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 		case IOCTL_BC_DETECTGPIO:
 		{
 			gpio_value = GPIO_Get_value();
-			ret = copy_to_user(argp, &gpio_value, sizeof(gpio_value));
-			if (ret != 0) {
+			if (copy_to_user(argp, &gpio_value, sizeof(gpio_value))) {
 				BACKCAR_LOG(BACKCAR_ERR, "copy gpio status to userspace bc_failed\n");
+				ret = -EFAULT;
 			}
 		}
 		break;
@@ -437,6 +432,9 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 
 		case IOCTL_MCU_BC_START_SUCCESS:
 		{
+			/* LibreHU: no MCU notify pin in the stock UJC201 dtbo (gpiolib WARNING twice per call) */
+			if (!gpio_is_valid(backcar_mcu_gpio_num))
+				break;
 			gpio_set_value_cansleep(backcar_mcu_gpio_num, BACKCAR_NOTIFY_MCU_GPIO_HIGH);
 			BACKCAR_LOG(BACKCAR_INFO, "MCU Test: current gpio number = %d, gpio value = %d\n", backcar_mcu_gpio_num, gpio_get_value(backcar_mcu_gpio_num));
 
@@ -444,6 +442,8 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 		break;
 		case IOCTL_MCU_BC_START_STOP:
 		{
+			if (!gpio_is_valid(backcar_mcu_gpio_num))
+				break;
 			gpio_set_value_cansleep(backcar_mcu_gpio_num, BACKCAR_NOTIFY_MCU_GPIO_LOW);
 			BACKCAR_LOG(BACKCAR_INFO, "MCU Test: current gpio number = %d, gpio value = %d\n", backcar_mcu_gpio_num, gpio_get_value(backcar_mcu_gpio_num));
 		}
@@ -535,7 +535,7 @@ static int backcar_probe(struct platform_device * pdev)
 {
 	int ret = 0;
 #ifdef CONFIG_MEMBLK_RELEASE_POLICY
-	unsigned int property[4];
+	unsigned int property[4] = {0};
 #endif
 	BACKCAR_LOG(BACKCAR_INFO, "enter\n");
 
@@ -548,6 +548,8 @@ static int backcar_probe(struct platform_device * pdev)
 	arm2_backcar_ui_node = of_find_compatible_node(NULL, NULL, "autochips,arm2-backcar-ui");
 
 	if(arm2_backcar_ui_node){
+		/* LibreHU: a failed read kept the values of the previous node (the same area freed twice) */
+		memset(property, 0, sizeof(property));
 		if(of_property_read_u32_array(arm2_backcar_ui_node, "reg", (u32 *)property, 4)) {
 			BACKCAR_LOG(BACKCAR_ERR, "[autochips] get arm2 backcar ui reserved memory node reg info fail\n");
 		}
@@ -561,6 +563,7 @@ static int backcar_probe(struct platform_device * pdev)
 	arm2_backcar_mdp_node = of_find_compatible_node(NULL, NULL, "autochips,mdp");
 
 	if(arm2_backcar_mdp_node){
+		memset(property, 0, sizeof(property));
 		if(of_property_read_u32_array(arm2_backcar_mdp_node, "reg", (u32 *)property, 4)) {
 			BACKCAR_LOG(BACKCAR_INFO, "[autochips] get arm2 backcar mdp reserved memory node reg info fail\n");
 		}
@@ -573,6 +576,7 @@ static int backcar_probe(struct platform_device * pdev)
 
 	arm2_backcar_isp_node = of_find_compatible_node(NULL, NULL, "autochips,isp");
 	if(arm2_backcar_isp_node){
+		memset(property, 0, sizeof(property));
 		if(of_property_read_u32_array(arm2_backcar_isp_node, "reg", (u32 *)property, 4)) {
 			BACKCAR_LOG(BACKCAR_INFO, "[autochips] get arm2 backcar isp reserved memory node reg info fail\n");
 		}
