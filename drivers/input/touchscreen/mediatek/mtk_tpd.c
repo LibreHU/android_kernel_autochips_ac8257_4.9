@@ -139,6 +139,7 @@ void tpd_get_dts_info(void)
 	} else {
 		TPD_DMESG("can't find touch compatible custom node\n");
 	}
+	of_node_put(node1);
 }
 
 static DEFINE_MUTEX(tpd_set_gpio_mutex);
@@ -146,25 +147,31 @@ void tpd_gpio_as_int(int pin)
 {
 	mutex_lock(&tpd_set_gpio_mutex);
 	TPD_DEBUG("[tpd]tpd_gpio_as_int\n");
-	if (pin == 1)
+	/* Jancar: no pinctrl state when tpd_get_gpio_info() failed */
+	if (pin == 1 && !IS_ERR_OR_NULL(pinctrl1)
+		&& !IS_ERR_OR_NULL(eint_as_int))
 		pinctrl_select_state(pinctrl1, eint_as_int);
 	mutex_unlock(&tpd_set_gpio_mutex);
 }
 
 void tpd_gpio_output(int pin, int level)
 {
+	struct pinctrl_state *state = NULL;
+
 	mutex_lock(&tpd_set_gpio_mutex);
 	TPD_DEBUG("tpd_gpio_output pin = %d, level = %d\n", pin, level);
-	if (pin == 1) {
-		if (level)
-			pinctrl_select_state(pinctrl1, eint_output1);
+	/*
+	 * Jancar: skip a missing state (tpd_get_gpio_info() failed, or no reset states
+	 * with tpd-use-ext-gpio) instead of passing NULL / an error to pinctrl.
+	 */
+	if (!IS_ERR_OR_NULL(pinctrl1)) {
+		if (pin == 1)
+			state = level ? eint_output1 : eint_output0;
 		else
-			pinctrl_select_state(pinctrl1, eint_output0);
-	} else {
-			if (level)
-				pinctrl_select_state(pinctrl1, rst_output1);
-			else
-				pinctrl_select_state(pinctrl1, rst_output0);
+			state = level ? rst_output1 : rst_output0;
+
+		if (!IS_ERR_OR_NULL(state))
+			pinctrl_select_state(pinctrl1, state);
 	}
 	mutex_unlock(&tpd_set_gpio_mutex);
 }
@@ -446,7 +453,7 @@ static int tpd_fb_notifier_callback(
 
 	evdata = data;
 	/* If we aren't interested in this event, skip it immediately ... */
-	if (event != FB_EVENT_BLANK)
+	if (event != FB_EVENT_BLANK || !evdata || !evdata->data)
 		return 0;
 
 	blank = *(int *)evdata->data;
@@ -506,6 +513,16 @@ int tpd_driver_add(struct tpd_driver_t *tpd_drv)
 		tpd_driver_list[0].tpd_have_button = tpd_drv->tpd_have_button;
 		return 0;
 	}
+	/*
+	 * LibreHU: look for the name in the whole list first (a slot freed by tpd_driver_remove() before it let the
+	 * same driver in twice), and report a full list instead of returning 0 with the driver left out.
+	 */
+	for (i = 1; i < TP_DRV_MAX_COUNT; i++) {
+		if (tpd_driver_list[i].tpd_device_name &&
+			strcmp(tpd_driver_list[i].tpd_device_name,
+			tpd_drv->tpd_device_name) == 0)
+			return 1;	/* driver exist */
+	}
 	for (i = 1; i < TP_DRV_MAX_COUNT; i++) {
 		/* add tpd driver into list */
 		if (tpd_driver_list[i].tpd_device_name == NULL) {
@@ -518,14 +535,11 @@ int tpd_driver_add(struct tpd_driver_t *tpd_drv)
 			tpd_driver_list[i].tpd_have_button =
 				tpd_drv->tpd_have_button;
 			tpd_driver_list[i].attrs = tpd_drv->attrs;
-			break;
+			return 0;
 		}
-		if (strcmp(tpd_driver_list[i].tpd_device_name,
-			tpd_drv->tpd_device_name) == 0)
-			return 1;	/* driver exist */
 	}
-
-	return 0;
+	TPD_DMESG("touch driver list full, %s not added\n", tpd_drv->tpd_device_name);
+	return -1;
 }
 
 int tpd_driver_remove(struct tpd_driver_t *tpd_drv)
@@ -535,6 +549,9 @@ int tpd_driver_remove(struct tpd_driver_t *tpd_drv)
 	if (tpd_drv == NULL)
 		return -1;
 	for (i = 0; i < TP_DRV_MAX_COUNT; i++) {
+		/* Jancar: empty slots (entry 0 without the "generic" driver) have no name */
+		if (!tpd_driver_list[i].tpd_device_name)
+			continue;
 		/* find it */
 		if (strcmp(tpd_driver_list[i].tpd_device_name,
 				tpd_drv->tpd_device_name) == 0) {
@@ -558,6 +575,11 @@ static void tpd_create_attributes(struct device *dev, struct tpd_attrs *attrs)
 static void tpd_register_input(struct platform_device *pdev, int touch_type)
 {
 	touch_resume_workqueue = create_singlethread_workqueue("touch_resume");
+	if (!touch_resume_workqueue) {
+		/* LibreHU: queue_work() on NULL would oops at the first screen on */
+		TPD_DMESG("touch_resume workqueue allocation failed, using the system one\n");
+		touch_resume_workqueue = system_wq;
+	}
 	INIT_WORK(&touch_resume_work, touch_resume_workqueue_callback);
 	/* use fb_notifier */
 	tpd_fb_notifier.notifier_call = tpd_fb_notifier_callback;
@@ -703,16 +725,17 @@ static int tpd_probe(struct platform_device *pdev)
 
 	if (misc_register(&tpd_misc_device))
 		pr_info("mtk_tpd: tpd_misc_device register failed\n");
-	tpd_get_gpio_info(pdev);
-	tpd = kmalloc(sizeof(struct tpd_device), GFP_KERNEL);
+	if (tpd_get_gpio_info(pdev))
+		TPD_DMESG("mtk_tpd: get pinctrl info failed\n");
+	tpd = kzalloc(sizeof(struct tpd_device), GFP_KERNEL);
 	if (tpd == NULL)
 		return -ENOMEM;
-	memset(tpd, 0, sizeof(struct tpd_device));
 
 	/* allocate input device */
 	tpd->dev = input_allocate_device();
 	if (tpd->dev == NULL) {
 		kfree(tpd);
+		tpd = NULL;	/* Jancar: no dangling pointer for the touch drivers */
 		return -ENOMEM;
 	}
 	/* TPD_RES_X = simple_strtoul(LCM_WIDTH, NULL, 0); */
@@ -743,16 +766,17 @@ static int tpd_probe(struct platform_device *pdev)
 #endif
 #else
 #ifdef CONFIG_LCM_WIDTH
+		/* LibreHU: the height went into tpd_res_x and TPD_RES_Y stayed 0; no leak on error */
 		ret = kstrtoul(CONFIG_LCM_WIDTH, 0, &tpd_res_x);
 		if (ret < 0) {
 			pr_info("Touch down get lcm_x failed");
-			return ret;
+			goto err_lcm_size;
 		}
 		TPD_RES_X = tpd_res_x;
-		ret = kstrtoul(CONFIG_LCM_HEIGHT, 0, &tpd_res_x);
+		ret = kstrtoul(CONFIG_LCM_HEIGHT, 0, &tpd_res_y);
 		if (ret < 0) {
 			pr_info("Touch down get lcm_y failed");
-			return ret;
+			goto err_lcm_size;
 		}
 		TPD_RES_Y = tpd_res_y;
 #endif
@@ -821,6 +845,15 @@ static int tpd_probe(struct platform_device *pdev)
 	}
 	tpd_register_input(pdev, touch_type);
 	return 0;
+#ifndef CONFIG_CUSTOM_LCM_X
+#ifdef CONFIG_LCM_WIDTH
+err_lcm_size:
+	input_free_device(tpd->dev);
+	kfree(tpd);
+	tpd = NULL;
+	return ret;
+#endif
+#endif
 }
 static int tpd_remove(struct platform_device *pdev)
 {
