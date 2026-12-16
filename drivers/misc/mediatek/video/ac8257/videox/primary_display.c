@@ -104,6 +104,16 @@
 #include "lcm_driver_common.h"
 #ifdef MTK_FB_MMDVFS_SUPPORT
 #include <linux/pm_qos.h>
+
+#ifndef wait_event_idle
+/* LibreHU: wait_event_idle() of Linux 4.16 (TASK_IDLE: uninterruptible, not counted in loadavg) */
+#define wait_event_idle(wq_head, condition)						\
+do {										\
+	might_sleep();								\
+	if (!(condition))							\
+		___wait_event(wq_head, condition, TASK_IDLE, 0, 0, schedule());	\
+} while (0)
+#endif
 #endif
 
 #define MMSYS_CLK_LOW (0)
@@ -5871,7 +5881,8 @@ static int decouple_trigger_worker_thread(void *data)
 	sched_setscheduler(current, SCHED_RR, &param);
 
 	while (1) {
-		wait_event(decouple_trigger_wq,
+		/* LibreHU: wait_event_idle, not counted in loadavg (wait_event = D state between frames) */
+		wait_event_idle(decouple_trigger_wq,
 			atomic_read(&decouple_trigger_event));
 		dpmgr_wait_event(pgc->dpmgr_handle, DISP_PATH_EVENT_IF_VSYNC);
 
