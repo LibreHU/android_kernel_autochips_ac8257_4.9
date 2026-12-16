@@ -1301,6 +1301,9 @@ static int fts_ts_probe(struct i2c_client *client,
 	if (ret) {
 		FTS_ERROR("Touch Screen(I2C BUS) driver probe fail");
 		kfree_safe(ts_data);
+		/* LibreHU: the global and the client data no longer point to the freed structure */
+		fts_data = NULL;
+		i2c_set_clientdata(client, NULL);
 		return ret;
 	}
 
