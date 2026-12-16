@@ -722,7 +722,8 @@ int himax_common_proc_init(void)
 	}
 
 #if defined(HX_HIGH_SENSE)
-	himax_proc_HSEN_file = proc_create(HIMAX_PROC_HSEN_FILE, 0666,
+	/* LibreHU: 0664, any app could change these modes (0666) */
+	himax_proc_HSEN_file = proc_create(HIMAX_PROC_HSEN_FILE, 0664,
 			himax_touch_proc_dir, &himax_proc_HSEN_ops);
 
 	if (himax_proc_HSEN_file == NULL) {
@@ -732,7 +733,7 @@ int himax_common_proc_init(void)
 
 #endif
 #if defined(HX_SMART_WAKEUP)
-	himax_proc_SMWP_file = proc_create(HIMAX_PROC_SMWP_FILE, 0666,
+	himax_proc_SMWP_file = proc_create(HIMAX_PROC_SMWP_FILE, 0664,
 			himax_touch_proc_dir, &himax_proc_SMWP_ops);
 
 	if (himax_proc_SMWP_file == NULL) {
@@ -740,7 +741,7 @@ int himax_common_proc_init(void)
 		goto fail_3;
 	}
 
-	himax_proc_GESTURE_file = proc_create(HIMAX_PROC_GESTURE_FILE, 0666,
+	himax_proc_GESTURE_file = proc_create(HIMAX_PROC_GESTURE_FILE, 0664,
 			himax_touch_proc_dir, &himax_proc_Gesture_ops);
 
 	if (himax_proc_GESTURE_file == NULL) {
@@ -748,7 +749,7 @@ int himax_common_proc_init(void)
 		goto fail_4;
 	}
 #if defined(HX_ULTRA_LOW_POWER)
-	himax_proc_psensor_file = proc_create(HIMAX_PROC_PSENSOR_FILE, 0666,
+	himax_proc_psensor_file = proc_create(HIMAX_PROC_PSENSOR_FILE, 0664,
 			himax_touch_proc_dir, &himax_proc_psensor_ops);
 
 	if (himax_proc_psensor_file == NULL) {

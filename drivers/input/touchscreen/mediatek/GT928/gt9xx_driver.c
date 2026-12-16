@@ -518,9 +518,9 @@ static ssize_t gt91xx_config_write_proc(struct file *file, const char *buffer, s
 					loff_t *ppos)
 {
 	s32 ret = 0;
-	char temp[25] = { 0 };	/* for store special format cmd */
+	char temp[26] = { 0 };	/* for store special format cmd */
 	char mode_str[15] = { 0 };
-	unsigned int mode;
+	unsigned int mode = 0;
 	u8 buf[1];
 
 	GTP_DEBUG("write count %ld\n", (unsigned long)count);
@@ -532,11 +532,15 @@ static ssize_t gt91xx_config_write_proc(struct file *file, const char *buffer, s
 
     /**********************************************/
 	/* for store special format cmd  */
-	if (copy_from_user(temp, buffer, sizeof(temp))) {
+	/*
+	 * LibreHU: temp was copied in full (25 bytes, past a shorter write) without a final 0, and "%s" had no width:
+	 * a first word of 15 characters or more overflowed mode_str on the stack.
+	 */
+	if (copy_from_user(temp, buffer, min_t(size_t, count, sizeof(temp) - 1))) {
 		GTP_ERROR("copy from user fail 2");
 		return -EFAULT;
 	}
-	if (sscanf(temp, "%s %d", (char *)&mode_str, &mode) == -1)
+	if (sscanf(temp, "%14s %d", mode_str, &mode) == -1)
 		return -EINVAL;
 
     /***********POLLING/EINT MODE switch****************/
