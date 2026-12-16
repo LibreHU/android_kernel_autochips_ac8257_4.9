@@ -644,8 +644,8 @@
 #define KEY_DATA			0x277
 
 /*
- * Jancar head unit keys (autochips-gpl-jancar). Codes 0x290-0x2a0 are free in Linux 4.9 only:
- * from Linux 4.20 they are KEY_MACRO1... and must not be used there.
+ * Jancar head unit keys (autochips-gpl-jancar). Codes 0x290-0x2a0 are free up to Linux 4.19 (4.9 and
+ * 4.19.325 checked): from Linux 4.20 they are KEY_MACRO1... and must not be used there.
  */
 #define KEY_JERRY_POWER			0x290
 #define KEY_JERRY_HOME			0x291

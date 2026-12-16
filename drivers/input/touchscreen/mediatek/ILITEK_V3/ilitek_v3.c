@@ -1258,7 +1258,8 @@ int ili_tddi_init(void)
 //#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 //	ilits->ws = wakeup_source_register("ili_wakelock");
 //#else
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
+/* LibreHU: the two-argument form of Linux 5.4 is also in 4.19.325 (rc-4.19.325), not in 4.9 */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
 	ilits->ws = wakeup_source_register("ili_wakelock");
 #else
 	ilits->ws = wakeup_source_register(ilits->dev, "ili_wakelock");
