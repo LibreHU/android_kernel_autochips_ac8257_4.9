@@ -354,7 +354,7 @@ int disp_layer_info_statistic(struct disp_ddp_path_config *last_config,
 	phy_num_with_arm_ext = calc_layer_num_with_arm_ext(cfg);
 	if (phy_num_with_arm_ext > 0) {
 		phy_num_with_arm_ext =
-			min(phy_num_with_arm_ext, STATISTIC_MAX_LAYERS);
+			min(phy_num_with_arm_ext, STATISTIC_MAX_LAYERS - 1);	/* LibreHU: last index */
 		layer_stat.cnt_by_layers_with_arm_ext[phy_num_with_arm_ext]++;
 	}
 

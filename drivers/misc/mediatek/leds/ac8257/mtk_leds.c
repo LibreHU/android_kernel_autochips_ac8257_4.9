@@ -708,14 +708,16 @@ int mt_backlight_set_pwm(int pwm_num, u32 level, u32 div,
 
 		if (level > 0 && level <= 32) {
 			pwm_setting.PWM_MODE_FIFO_REGS.GUARD_VALUE = 0;
+			/* LibreHU: 1 << 32 is undefined behaviour in C */
 			pwm_setting.PWM_MODE_FIFO_REGS.SEND_DATA0 =
-			    (1 << level) - 1;
+			    level >= 32 ? 0xffffffffU : (1U << level) - 1;
 			pwm_set_spec_config(&pwm_setting);
 		} else if (level > 32 && level <= 64) {
 			pwm_setting.PWM_MODE_FIFO_REGS.GUARD_VALUE = 1;
 			level -= 32;
+			/* LibreHU: 1 << 32 is undefined behaviour in C */
 			pwm_setting.PWM_MODE_FIFO_REGS.SEND_DATA0 =
-			    (1 << level) - 1;
+			    level >= 32 ? 0xffffffffU : (1U << level) - 1;
 			pwm_set_spec_config(&pwm_setting);
 		} else {
 			LEDS_DEBUG("[LEDS]Error level in backlight\n");
