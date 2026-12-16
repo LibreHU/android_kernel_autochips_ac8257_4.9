@@ -10,7 +10,7 @@ la source Jancar est un peu plus ancienne que ces firmwares, le binaire stock fa
 
 | # | Domaine | Fichier(s) | Ce que ca fait |
 |---|---|---|---|
-| 1 | Veille | `base/power/spm/common/mtk_sleep.c` | GPIO de la carte a 0 et **GPIO150 = 0 vers la MCU** quand le SoC s'endort, 1 au reveil |
+| 1 | Veille | `base/power/spm/common/mtk_sleep.c` | GPIO de la carte a 0 et **GPIO150 = 0 vers la MCU** quand le SoC s'endort ; au reveil GPIO150 = 1 et les autres reprennent leur etat d'avant |
 | 2 | Veille | `base/power/spm/ac8257/mtk_spm_suspend.c` | 5 alimentations du PMIC coupees pendant la veille |
 | 3 | Veille | `i2c/busses/i2c-mtk.c`, `pinctrl/mediatek/pinctrl-mtk-common.c` | broches I2C en GPIO pendant la veille ; `gpio_get_mode` / `gpio_set_mode` |
 | 4 | Carte SD | `mmc/host/mediatek/ComboA/ac8257/msdc_cust.c` | alimentations de la carte toujours allumees (sauf en veille) |
@@ -34,7 +34,7 @@ et `include/`.
 Quand le SoC entre vraiment en veille (fin de la suspension, `slp_suspend_ops_enter`), le noyau met a 0 les GPIO
 45, 101, 10, 169, 151, 82, 83, 174, 163 a 167, 172, 0, 8, 9, 11 et 46 (alimentations et resets de peripheriques),
 puis **GPIO150 = 0** : la MCU sait que le SoC dort. Au reveil (`slp_suspend_ops_finish`) : GPIO150 = 1, puis les
-autres a 1. Les broches sont les entrees `ac8227l_pin_<N>` du noeud DT `mediatek,ac8227l-gpio-ioctl` (le meme que
+autres reprennent la direction et le niveau qu'elles avaient avant la veille (Jancar les mettait toutes a 1). Les broches sont les entrees `ac8227l_pin_<N>` du noeud DT `mediatek,ac8227l-gpio-ioctl` (le meme que
 `/dev/gpios_ioctl`).
 
 C'est la couche noyau du stock, sous la veille de LibreHU-service (`F1 n` a la MCU, mode avion, GPS) : elle ne
@@ -45,12 +45,15 @@ Corrige par rapport a Jancar :
 - broche 8 absente du DT de l'UJC201 (c'est la broche « power down » des cameras 1 et 2, tenue par le pilote
   camera) : Jancar provoquait un avertissement gpiolib avec trace a chaque veille et reveil ; elle est sautee
   tant qu'aucun DT ne la declare ;
-- recherche DT et `gpio_request` faites une seule fois (Jancar : a chaque veille, noeud jamais relache) ;
+- recherche DT et `gpio_request` faites une seule fois (Jancar : a chaque veille, noeud jamais relache), dans
+  `slp_suspend_ops_begin` (contexte normal) et plus dans `slp_suspend_ops_enter` (interruptions coupees) ;
+- au reveil, chaque broche reprend son etat d'avant la veille (entree, ou sortie a 0 ou a 1) : Jancar les remettait
+  toutes a 1, ce qui rallumait aussi ce qui etait eteint ;
 - une broche trouvee dans un mode de fonction (pas GPIO) retrouve ce mode au reveil ;
 - plus de banniere `@@@@` dans le journal.
 
-A noter : GPIO174 (reset du hub USB) passe a 0 pendant la veille et a 1 au reveil, comme le stock : les appareils
-USB se reconnectent a chaque reveil.
+A noter : GPIO174 (reset du hub USB) passe a 0 pendant la veille puis reprend son niveau (1 en marche normale), comme
+le stock : les appareils USB se reconnectent a chaque reveil.
 
 ## 2. Veille : 5 alimentations du PMIC
 Pendant la veille, `spm_go_to_sleep` coupe `vmc` et `vmch` (carte SD), `vcamio`, `vcama` et `vcamd` (cameras /
@@ -219,9 +222,17 @@ Corrige aussi (le stock a les memes defauts) :
 - memoire reservee de l'ARM2 : une lecture ratee du DT gardait les valeurs du noeud precedent (meme zone liberee
   deux fois) ; seules les zones lues sont liberees ; reference du noeud `atc-wchdi-disp` rendue.
 
-Pas change (logique d'origine, a voir seulement si un symptome apparait) : l'attente de la reponse de l'ARM2
-(`IOCTL_FSC_NOTIFY_APP_READY`) n'a pas de delai maximal, et l'interruption de l'ARM2 peut lire le pointeur de la file
-d'attente pendant que l'appel se termine.
+Corrige ensuite (audit du noyau, `docs/AUDIT_K49.md`) : passage de la camera de recul rapide (ARM2) a Android
+(`IOCTL_FSC_NOTIFY_APP_READY`) :
+- file d'attente statique et reveil seulement par la reponse de l'ARM2 (`MSG_ARM2_RESPONSE`) : avant, n'importe quel
+  message de l'ARM2 terminait l'attente (horloges coupees et memoire rendue pendant que l'ARM2 affichait encore), et
+  une interruption tardive pouvait reveiller une file deja sortie de la pile ;
+- delai maximal : 10 s pour l'appel du HAL (reponse normale en 50 a 100 ms), 1 s pendant la mise en veille (la veille
+  est alors refusee au lieu de rester bloquee) ; sans reponse, rien n'est coupe ni libere et l'appel suivant attend la
+  meme reponse sans renvoyer `APP_READY` ;
+- plus de verrou d'eveil pris depuis `backcar_suspend` (il annulait cette mise en veille) ;
+- les zones de l'ARM2 sont retirees du M4U avant d'etre rendues a Linux ;
+- `Dualarm_Lock` pris interruptions coupees et attente du registre bornee a 50 ms (`dualarm/dual_hal.c`).
 
 A tester sur l'unite : camera de recul en marche arriere, puis retour a l'image normale au point mort.
 
