@@ -96,7 +96,22 @@ struct memory_info {
 
 /************    [internal variables]    ***********************/
 #ifdef CONFIG_ATC_ARM2_ENABLE
-static wait_queue_head_t *g_ioctlwaitq = NULL;
+/*
+ * LibreHU: IOCTL_FSC_NOTIFY_APP_READY waits for MSG_ARM2_RESPONSE, the answer of the ARM2 to
+ * MSG_ANDROID_APP_READY, and then treats the ARM2 as stopped (ISP / CMDQ clocks off, CPU3 and reserved memory
+ * released). It used a wait queue on the ioctl stack, published through a pointer read by the interrupt handler
+ * without a lock, a single schedule() without a condition (any ARM2 message of the backcar module, or any other
+ * wake-up, ended the wait) and no time limit (an ARM2 that never answered kept the HAL thread, the wake lock and
+ * g_ioctl_mutex forever, and blocked the system suspend in backcar_suspend()). Now: static wait queue, condition
+ * set only by MSG_ARM2_RESPONSE (as rc-4.19.325), and a time limit. On a timeout or a signal nothing of the ARM2 is
+ * touched (clocks, CPU and memory kept) and APP_READY is not sent again by the next call, which waits for the
+ * same answer.
+ */
+#define BACKCAR_ARM2_WAIT_MS		10000	/* HAL call; the ARM2 normally answers in 50 to 100 ms */
+#define BACKCAR_ARM2_SUSPEND_WAIT_MS	1000	/* backcar_suspend(): the suspend is refused on a timeout */
+static DECLARE_WAIT_QUEUE_HEAD(arm2_resp_wq);
+static bool arm2_resp_received;
+static bool arm2_ready_sent;	/* under g_ioctl_mutex: APP_READY sent, response not consumed yet */
 static unsigned g_arm2backcarstatus = ARM2_STATUS_UNKNOWN;
 #endif
 
@@ -210,10 +225,11 @@ static irqreturn_t backcar_isr_handler(int irq, void *dev_id)
 		}
 	}
 
-	if (NULL != g_ioctlwaitq) {
-		wake_up(g_ioctlwaitq);
-	}else{
-		BACKCAR_LOG(BACKCAR_WARNING, "g_ioctlwaitq has been waked. but not by arm2 msg\n");
+	if (u4MessageID == MSG_ARM2_RESPONSE) {
+		WRITE_ONCE(arm2_resp_received, true);
+		wake_up(&arm2_resp_wq);
+	} else {
+		BACKCAR_LOG(BACKCAR_INFO, "ARM2 message %u is not the response to APP_READY\n", u4MessageID);
 	}
 
 	BACKCAR_LOG(BACKCAR_INFO, "leave and arm2 backcar status is %d\n",g_arm2backcarstatus);
@@ -276,6 +292,25 @@ extern void isp_larb_clock_off(void);
 
 #ifdef CONFIG_MEMBLK_RELEASE_POLICY
 extern int free_memblock_runtime(phys_addr_t phy_addr,phys_addr_t size);
+extern int pseudo_release_reserved_mva(phys_addr_t pa);
+
+/*
+ * LibreHU (as rc-4.19.325): pseudo_m4u maps the ARM2 reserved regions in the M4U with MVA = PA; unmap them before
+ * their pages go back to the page allocator, so that no multimedia master can reach them afterwards. A region
+ * that pseudo_m4u does not hold (-ENOENT) is freed as before; one whose unmap failed is kept.
+ */
+static void backcar_free_arm2_region(phys_addr_t pa, phys_addr_t size)
+{
+	int ret;
+
+	if (!pa || !size)
+		return;	/* not read from the DT (probe left it at 0) */
+	ret = pseudo_release_reserved_mva(pa);
+	if (ret && ret != -ENOENT)
+		BACKCAR_LOG(BACKCAR_ERR, "M4U release of 0x%llx failed (%d), region kept\n", (unsigned long long)pa, ret);
+	else
+		free_memblock_runtime(pa, size);
+}
 #endif
 
 #ifdef CONFIG_ATC_ARM2_ENABLE
@@ -295,8 +330,7 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 	int ret = 0;
 	unsigned gpio_value = 0;
 #ifdef CONFIG_ATC_ARM2_ENABLE
-	wait_queue_head_t wait_queue_head;
-	DECLARE_WAITQUEUE(cur_wait_queue, current);
+	long left;
 #endif
 
 	if (cmd != IOCTL_BC_DETECTGPIO) {
@@ -330,36 +364,42 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 				break;
 			}
 #ifdef CONFIG_ATC_ARM2_ENABLE
-			init_waitqueue_head(&wait_queue_head);
-			add_wait_queue(&wait_queue_head, &cur_wait_queue);
-			g_ioctlwaitq = &wait_queue_head;
-			set_current_state(TASK_INTERRUPTIBLE);
-
-			BACKCAR_LOG(BACKCAR_INFO, "Inform Arm2, Arm1 Backcar apk is ready\n");
-			#ifdef CONFIG_PM_WAKELOCKS
-			__pm_stay_awake(&bc_wake_lock);
-			#else
-			wake_lock(&bc_wake_lock);
-			#endif
-			backcar_send_message(MSG_COMBINE(MODULE_BCAR, MSG_ANDROID_APP_READY),0,0,0);
-			BACKCAR_LOG(BACKCAR_INFO, "wait arm2 interrupt before schedule\n");
-			schedule();
-			BACKCAR_LOG(BACKCAR_INFO, "wait arm2 interrupt after schedule\n");
-
-			if (signal_pending(current)) {
-				BACKCAR_LOG(BACKCAR_WARNING, "interrupted by system signal\n");
-				remove_wait_queue(&wait_queue_head, &cur_wait_queue);
-				set_current_state(TASK_RUNNING);
-				g_ioctlwaitq = NULL;
-				ret = -ERESTARTSYS;
+			/*
+			 * LibreHU: no wake lock from backcar_suspend() (file == NULL): activating a wakeup source during the
+			 * device suspend aborted that suspend.
+			 */
+			if (file) {
 				#ifdef CONFIG_PM_WAKELOCKS
-				__pm_relax(&bc_wake_lock);
+				__pm_stay_awake(&bc_wake_lock);
 				#else
-				wake_unlock(&bc_wake_lock);
+				wake_lock(&bc_wake_lock);
 				#endif
+			}
+			if (!arm2_ready_sent) {
+				WRITE_ONCE(arm2_resp_received, false);
+				arm2_ready_sent = true;
+				BACKCAR_LOG(BACKCAR_INFO, "Inform Arm2, Arm1 Backcar apk is ready\n");
+				backcar_send_message(MSG_COMBINE(MODULE_BCAR, MSG_ANDROID_APP_READY),0,0,0);
+			} else {
+				BACKCAR_LOG(BACKCAR_INFO, "APP_READY already sent, wait for the same ARM2 response\n");
+			}
+			BACKCAR_LOG(BACKCAR_INFO, "wait arm2 interrupt\n");
+			left = wait_event_interruptible_timeout(arm2_resp_wq, READ_ONCE(arm2_resp_received),
+					msecs_to_jiffies(file ? BACKCAR_ARM2_WAIT_MS : BACKCAR_ARM2_SUSPEND_WAIT_MS));
+			if (left <= 0) {
+				ret = left ? (int)left : -ETIMEDOUT;
+				BACKCAR_LOG(BACKCAR_ERR, "no ARM2 response (%d): ARM2 clocks, CPU and memory kept\n", ret);
+				if (file) {
+					#ifdef CONFIG_PM_WAKELOCKS
+					__pm_relax(&bc_wake_lock);
+					#else
+					wake_unlock(&bc_wake_lock);
+					#endif
+				}
 				mutex_unlock(&g_ioctl_mutex);
 				break;
 			}
+			arm2_ready_sent = false;
 
 			BACKCAR_LOG(BACKCAR_INFO, "wait arm2 interrupt done\n");
 			isp_larb_clock_off();
@@ -367,24 +407,23 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 			cmdq_disable_all_clock(1);
 			rsv_cpu_notifier_call_chain(
 					RSV_CPU_EVENT(RSV_CPU_EVENT_RELEASE, ARM2_FISHEYE_USE_CPU), NULL);
-			#ifdef CONFIG_PM_WAKELOCKS
-			__pm_relax(&bc_wake_lock);
-			#else
-			wake_unlock(&bc_wake_lock);
-			#endif
+			if (file) {
+				#ifdef CONFIG_PM_WAKELOCKS
+				__pm_relax(&bc_wake_lock);
+				#else
+				wake_unlock(&bc_wake_lock);
+				#endif
+			}
 			arm2_exit = true;
 #else
 			arm2_exit = true;
 #endif
 #ifdef CONFIG_MEMBLK_RELEASE_POLICY
 			if(!is_free_reserved_memory){
-				/* LibreHU: only the areas read from the DT (probe left them at 0 otherwise) */
-				if (backcar_ui_base_pa && vramsize)
-					free_memblock_runtime((phys_addr_t)backcar_ui_base_pa,(phys_addr_t)vramsize);
-				if (backcar_mdp_base_pa && backcar_mdp_size)
-					free_memblock_runtime((phys_addr_t)backcar_mdp_base_pa,(phys_addr_t)backcar_mdp_size);
-				if (backcar_isp_base_pa && backcar_isp_mem_size)
-					free_memblock_runtime((phys_addr_t)backcar_isp_base_pa,(phys_addr_t)backcar_isp_mem_size);
+				/* LibreHU: M4U unmap first; only the areas read from the DT (probe left them at 0 otherwise) */
+				backcar_free_arm2_region((phys_addr_t)backcar_ui_base_pa,(phys_addr_t)vramsize);
+				backcar_free_arm2_region((phys_addr_t)backcar_mdp_base_pa,(phys_addr_t)backcar_mdp_size);
+				backcar_free_arm2_region((phys_addr_t)backcar_isp_base_pa,(phys_addr_t)backcar_isp_mem_size);
 				is_free_reserved_memory = true;
 				BACKCAR_LOG(BACKCAR_INFO, "free arm2 reserved memory done\n");
 			}else{
@@ -392,8 +431,6 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 			}
 #endif
 #ifdef CONFIG_ATC_ARM2_ENABLE
-			remove_wait_queue(&wait_queue_head, &cur_wait_queue);
-			set_current_state(TASK_RUNNING);
 			/*
 			 * LibreHU: backcar_suspend() calls this ioctl with no user buffer (the copy to address 0 failed and
 			 * logged an error at each suspend), and a failed copy returned a byte count instead of an error.
@@ -402,7 +439,6 @@ static long backcar_ioctl(struct file *file, unsigned int cmd, unsigned long arg
 				BACKCAR_LOG(BACKCAR_ERR, "copy arm2 backcar status to userspace bc_failed\n");
 				ret = -EFAULT;
 			}
-			g_ioctlwaitq = NULL;
 #endif
 
 			mutex_unlock(&g_ioctl_mutex);
@@ -606,7 +642,11 @@ static int backcar_suspend(struct platform_device* pdev, pm_message_t state)
 	BACKCAR_LOG(BACKCAR_INFO, "enter state.event = %d, arm2_running = %d\n", state.event, atomic_read(&arm2_running));
 	if (state.event == PM_EVENT_SUSPEND && 0 != atomic_read(&arm2_running)) {
 		backcar_ioctl(NULL, IOCTL_BC_FORCE_STOP_ARM2, 0);
-		backcar_ioctl(NULL, IOCTL_FSC_NOTIFY_APP_READY, 0);
+		/* LibreHU: bounded wait (1 s); an ARM2 that did not stop refuses the suspend instead of hanging it */
+		if (backcar_ioctl(NULL, IOCTL_FSC_NOTIFY_APP_READY, 0)) {
+			BACKCAR_LOG(BACKCAR_ERR, "ARM2 still running, suspend refused\n");
+			return -EBUSY;
+		}
 	}
 #endif
 	return 0;
