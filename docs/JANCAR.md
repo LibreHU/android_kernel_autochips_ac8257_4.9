@@ -4,8 +4,9 @@ Jancar a envoye le 04/12/2026 une partie des sources de son noyau 4.9 (branche `
 commit `1a901912b`, posee sur `autochips-gpl`). Ce document dit ce que chaque modification fait, ce que LibreHU en
 a repris, ce qui a ete corrige au passage et comment le verifier sur l'unite.
 
-Etat : tout est sur la branche de test **`test/st7123-tpd`** (CI verte), **pas encore** dans `stable-4.9.337` ni
-dans l'OTA. Chaque point a ete compare au noyau stock de l'UJC201 (firmware 1.1.68) et au noyau stock `#72` :
+Etat : tout est sur les branches de test **`test/st7123-tpd`** (noyau 4.9, CI verte) et
+**`test/rc-4.19.325-jancar`** (noyau 4.19, meme contenu, voir `K49_K419.md`), **pas encore** dans `stable-4.9.337`,
+`rc-4.19.325` ni dans l'OTA. Chaque point a ete compare au noyau stock de l'UJC201 (firmware 1.1.68) et au noyau stock `#72` :
 la source Jancar est un peu plus ancienne que ces firmwares, le binaire stock fait foi en cas d'ecart.
 
 | # | Domaine | Fichier(s) | Ce que ca fait |
@@ -137,8 +138,8 @@ Les processus epargnes ne sont journalises qu'avec `debug_level` 2.
 
 ## 10. Codes touches `KEY_JERRY_*`
 `KEY_JERRY_POWER` 0x290, `HOME` 0x291, `BACK` 0x292, `VOLUME_UP` 0x293, `VOLUME_DOWN` 0x294, `MENU` 0x295,
-`WAKEUP` 0x2a0. Definitions seules. Libres en 4.9 seulement : a partir de Linux 4.20 ce sont les `KEY_MACRO*`, a ne
-pas reprendre sur `rc-4.19.325`.
+`WAKEUP` 0x2a0. Definitions seules. Libres jusqu'a Linux 4.19 (4.9 et 4.19.325 verifies) : a partir de Linux 4.20 ce sont les
+`KEY_MACRO*`, a ne pas reprendre au-dela.
 
 ## 11. Cameras : TP9951 et TP2850
 - Le pilote TP2850 cherche la puce a l'adresse I2C 0x8A (Jancar) puis 0x88 (notre ancienne valeur) et reconnait le
