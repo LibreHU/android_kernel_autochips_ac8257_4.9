@@ -417,7 +417,7 @@ static int init_ts(struct customize_ts_data *ts)
 	int ret = 0;
 
     tsd = kmalloc(sizeof(*tsd), GFP_KERNEL);
-    if (!ts)
+    if (!tsd)	/* LibreHU: tested ts, which is never NULL here */
         return -ENOMEM;
 
 	ts->private_data = tsd;

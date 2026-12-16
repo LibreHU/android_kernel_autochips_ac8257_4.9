@@ -29,6 +29,7 @@
 #include <linux/time.h>
 #include <linux/delay.h>
 #include <asm/uaccess.h>
+#include <linux/vmalloc.h>
 
 #include "tpd_custom_gt9xx.h"
 
@@ -105,10 +106,33 @@ static void tool_set_proc_name(char *procname)
 	/* GTP_DEBUG("procname = %s", procname); */
 }
 
+/*
+ * LibreHU: goodix_tool_read() wrote straight to the user pointer (an oops with PAN, a write anywhere with a kernel
+ * address) and as many bytes as data_len, whatever count was. It now fills a kernel buffer (data_len is at most
+ * 32767 bytes for a register read, a few bytes otherwise), of which at most count bytes are copied out.
+ */
+#define GOODIX_TOOL_READ_MAX	(0x8000 + 64)
+
 static ssize_t goodix_tool_upper_read(struct file *file, char __user *buffer,
 				      size_t count, loff_t *ppos)
 {
-	return goodix_tool_read(buffer, NULL, 0, count, NULL, ppos);
+	char *page;
+	s32 ret;
+
+	page = vzalloc(GOODIX_TOOL_READ_MAX);
+	if (!page)
+		return -ENOMEM;
+	ret = goodix_tool_read(page, NULL, 0, count, NULL, ppos);
+	if (ret > 0) {
+		if (ret > GOODIX_TOOL_READ_MAX)
+			ret = GOODIX_TOOL_READ_MAX;
+		if ((size_t)ret > count)
+			ret = count;
+		if (copy_to_user(buffer, page, ret))
+			ret = -EFAULT;
+	}
+	vfree(page);
+	return ret;
 }
 
 static ssize_t goodix_tool_upper_write(struct file *file, const char __user *buffer,
@@ -204,7 +228,11 @@ s32 init_wr_node(struct i2c_client *client)
 	i = 5;
 
 	while ((!cmd_head.data) && i) {
-		cmd_head.data = kzalloc(i * DATA_LENGTH_UINT, GFP_KERNEL);
+		/*
+		 * LibreHU: DATA_LENGTH (below) is i * 512 + GTP_ADDR_LENGTH and the I2C read of a chunk adds the address:
+		 * room for both, the buffer was GTP_ADDR_LENGTH * 2 bytes short.
+		 */
+		cmd_head.data = kzalloc(i * DATA_LENGTH_UINT + 2 * GTP_ADDR_LENGTH, GFP_KERNEL);
 
 		if (NULL != cmd_head.data)
 			break;
@@ -346,14 +374,28 @@ static s32 goodix_tool_write(struct file *filp, const char __user *buff, unsigne
 			     void *data)
 {
 	u64 ret = 0;
+	struct st_cmd_head head;
 
 	GTP_DEBUG_FUNC();
 	GTP_DEBUG_ARRAY((u8 *) buff, len);
 
-	ret = copy_from_user(&cmd_head, buff, CMD_HEAD_LENGTH);
-
-	if (ret)
+	/*
+	 * LibreHU: the header comes from the user. A failed copy went on with the previous one, and its lengths were
+	 * not checked: addr_len > GTP_ADDR_LENGTH wrote before cmd_head.data, a data_len larger than the buffer
+	 * overflowed it (write, IC type, firmware name). Checked here before cmd_head is replaced.
+	 */
+	if (len < CMD_HEAD_LENGTH || copy_from_user(&head, buff, CMD_HEAD_LENGTH)) {
 		GTP_ERROR("copy_from_user failed.");
+		return -EFAULT;
+	}
+	if (head.addr_len > GTP_ADDR_LENGTH ||
+	    ((head.wr == 1 || head.wr == 3 || head.wr == 15 || head.wr == 17) &&
+	     head.data_len > DATA_LENGTH - GTP_ADDR_LENGTH)) {
+		GTP_ERROR("bad tool command: wr %u, addr_len %u, data_len %u", head.wr, head.addr_len, head.data_len);
+		return -EINVAL;
+	}
+	head.data = cmd_head.data;
+	cmd_head = head;
 
 	GTP_DEBUG("wr  :0x%02x.", cmd_head.wr);
 	GTP_DEBUG("flag:0x%02x.", cmd_head.flag);
@@ -408,7 +450,9 @@ static s32 goodix_tool_write(struct file *filp, const char __user *buff, unsigne
 
 		return cmd_head.data_len + CMD_HEAD_LENGTH;
 	} else if (3 == cmd_head.wr) {	/* Write ic type */
-		memcpy(IC_TYPE, cmd_head.data, cmd_head.data_len);
+		/* LibreHU: IC_TYPE has 16 bytes */
+		memcpy(IC_TYPE, cmd_head.data, min_t(u16, cmd_head.data_len, sizeof(IC_TYPE) - 1));
+		IC_TYPE[min_t(u16, cmd_head.data_len, sizeof(IC_TYPE) - 1)] = 0;
 		register_i2c_func();
 
 		return cmd_head.data_len + CMD_HEAD_LENGTH;
@@ -461,7 +505,9 @@ static s32 goodix_tool_write(struct file *filp, const char __user *buff, unsigne
 		show_len = 0;
 		total_len = 0;
 		memset(cmd_head.data, 0, cmd_head.data_len + 1);
-		memcpy(cmd_head.data, &buff[CMD_HEAD_LENGTH], cmd_head.data_len);
+		/* LibreHU: copy_from_user(), the name was read straight from the user pointer */
+		if (copy_from_user(cmd_head.data, &buff[CMD_HEAD_LENGTH], cmd_head.data_len))
+			return -EFAULT;
 		GTP_DEBUG("update firmware, filename: %s", cmd_head.data);
 		if (FAIL == gup_update_proc((void *)cmd_head.data))
 			return FAIL;
