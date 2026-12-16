@@ -43,7 +43,10 @@ permissions:
 
 jobs:
   build:
-    if: startsWith(github.ref_name, 'rc-4.19') || startsWith(github.ref_name, 'experimental-4.19')
+    # test/rc-4.19.*: test branches (Jancar drivers of test/st7123-tpd), built on manual runs, artifacts only
+    if: >-
+      startsWith(github.ref_name, 'rc-4.19') || startsWith(github.ref_name, 'experimental-4.19') ||
+      startsWith(github.ref_name, 'test/rc-4.19')
     # Builds of the same tree (arch/arm64/configs/ac8257_<variant>.config over the defconfig):
     #  - a9: Android 9 (LineageOS 16.0, stock ROM): xt_qtaguid (Android 9 enables bandwidth control only with
     #    /proc/net/xt_qtaguid/ctrl, else NetworkPolicy waits 30 s at boot), uname -r 4.19.325-a9
@@ -273,8 +276,9 @@ jobs:
     # One job publishes all the variants (two jobs editing the same release at once would race)
     needs: [build, boot32, gpu]
     # gpu runs only on a -vulkan branch: skipped elsewhere, which must not stop the release
+    # never for a test/ branch (boot32 does not run there either)
     if: >-
-      always() && needs.build.result == 'success' && needs.boot32.result == 'success' &&
+      always() && !startsWith(github.ref_name, 'test/') && needs.build.result == 'success' && needs.boot32.result == 'success' &&
       (needs.gpu.result == 'success' || needs.gpu.result == 'skipped') &&
       (github.event_name == 'push' || github.event.inputs.cmdline_append == 'init=/init log_buf_len=8M')
     runs-on: ubuntu-22.04
