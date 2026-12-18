@@ -100,6 +100,24 @@ alors par un sommeil puis le reveil normal, qui le resette (`touch kept awake wh
 L'IRQ du tactile n'est pas une source de reveil. `mtk_tpd.sleep_on_blank=1` (ligne de commande, ou
 `/sys/module/mtk_tpd/parameters/sleep_on_blank` a chaud) remet le sommeil du stock.
 
+### GT928 et IRQ en attente
+
+Sur les branches de test 4.9 et 4.19, le pilote GT928 (GT911 de l'UJC201) verifie
+`tpd_halt` sous le verrou `i2c_access` avant de desactiver l'IRQ. Si un evenement
+attend le verrou quand `tpd_suspend()` le prend, la mise en veille desactive deja
+l'IRQ. Une seconde desactivation par le thread la laisserait masquee apres l'unique
+`enable_irq()` de `tpd_resume()`. Le thread abandonne maintenant cet evenement
+sans toucher a l'IRQ ni au bus I2C.
+
+Correctif preventif inspire de la [PR AC8227L #15](https://github.com/LibreHU/android_kernel_autochips_AC8227L/pull/15).
+Le test sur PC reproduit le desequilibre du compteur. Aucun cas confirme sur l'unite.
+La rotation, `sleep_on_blank`, le reset et l'alimentation de la dalle restent inchanges.
+
+Essai sur carte : comparer `grep mtk-tpd /proc/interrupts` et `getevent -lt` avant et
+apres plusieurs verrouillages et reveils en touchant l'ecran pendant la transition.
+Verifier la touche POWER de facade, puis refaire le controle apres une veille au contact.
+A chaque reprise, les touchers doivent produire des evenements et faire avancer le compteur.
+
 ## Pilotes manquants : pistes (15/12/2026)
 
 - **Noyau stock 2024** (`4.9.117+ #3`, 12/03/2024, unite 1024 x 600 d'un testeur, dalle Goodix) : il contient les

@@ -1697,14 +1697,13 @@ static int touch_event_handler(void *unused)
 		set_current_state(TASK_RUNNING);
 
 		mutex_lock(&i2c_access);
-		disable_irq(touch_irq);
-
+		/* Do not nest an IRQ disable if suspend won the lock. */
 		if (tpd_halt) {
 			mutex_unlock(&i2c_access);
-			//GTP_DEBUG("return for interrupt after suspend...  ");
 			continue;
 		}
 
+		disable_irq(touch_irq);
 		ret = gtp_i2c_read(i2c_client_point, point_data, 12);
 
 		if (ret < 0) {
