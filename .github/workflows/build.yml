@@ -39,7 +39,7 @@ env:
   KBUILD_BUILD_HOST: librehu
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -83,7 +83,7 @@ jobs:
       LTO_MAKE: ${{ matrix.lto32 && 'LD=ld.lld-14 AR=llvm-ar-14 NM=llvm-nm-14 LLVM_AR=llvm-ar-14 LLVM_NM=llvm-nm-14' || '' }}
       BOOT_SIZE: ${{ matrix.lto32 && '33554432' || '10485760' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 1
 
@@ -175,13 +175,13 @@ jobs:
           } > dist/BUILD_INFO_${V}.txt
           sha256sum dist/* | tee -a dist/BUILD_INFO_${V}.txt
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: ac8257-kernel-4.19-${{ matrix.variant }}-${{ github.sha }}
           path: dist/
           retention-days: 30
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: failure()
         with:
           name: build-log-${{ matrix.variant }}-${{ github.sha }}
@@ -196,7 +196,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 1
 
@@ -221,7 +221,7 @@ jobs:
           python3 tools/twrp/boot32/test_boot32_zips.py dist out/gpt32-host
           sha256sum dist/*
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: ac8257-kernel-4.19-boot32-${{ github.sha }}
           path: dist/
@@ -237,7 +237,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 1
 
@@ -266,7 +266,7 @@ jobs:
           bash tools/gpu/test_twrp_zips.sh dist
           sha256sum dist/*
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: ac8257-kernel-4.19-gpu-ddk111-${{ github.sha }}
           path: dist/
@@ -282,12 +282,14 @@ jobs:
       (needs.gpu.result == 'success' || needs.gpu.result == 'skipped') &&
       (github.event_name == 'push' || github.event.inputs.cmdline_append == 'init=/init log_buf_len=8M')
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 1
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           pattern: ac8257-kernel-4.19-*-${{ github.sha }}
           path: dist
