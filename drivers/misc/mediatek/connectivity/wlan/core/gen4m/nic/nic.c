@@ -5035,6 +5035,10 @@ uint32_t nicApplyNetworkAddress(IN struct ADAPTER
 		prAdapter->rWifiVar.aucInterfaceAddress[i][0] |= 0x2;
 		prAdapter->rWifiVar.aucInterfaceAddress[i][0] ^=
 			i << MAC_ADDR_LOCAL_ADMIN;
+		/* the station can already hold this local address */
+		if (EQUAL_MAC_ADDR(prAdapter->rWifiVar.aucInterfaceAddress[i],
+				   prAdapter->rMyMacAddr))
+			prAdapter->rWifiVar.aucInterfaceAddress[i][0] ^= BIT(7);
 	}
 
 #if CFG_ENABLE_WIFI_DIRECT
