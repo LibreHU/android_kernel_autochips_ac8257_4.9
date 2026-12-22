@@ -40,6 +40,7 @@ struct IMGSENSOR_I2C_STATUS {
 };
 
 struct IMGSENSOR_I2C_INST {
+	struct mutex lock; /* protects client lifetime and the shared message array */
 	struct IMGSENSOR_I2C_STATUS status;
 	struct i2c_client   *pi2c_client;
 	struct i2c_msg       msg[IMGSENSOR_I2C_CMD_LENGTH_MAX];
