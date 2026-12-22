@@ -19,8 +19,6 @@
 struct watch_dir {
 	const char *path;
 	u32 mask;
-	struct path kpath;
-	struct inode *inode;
 	struct fsnotify_mark *mark;
 };
 
@@ -138,20 +136,18 @@ static int add_mark_on_inode(struct inode *inode, u32 mask,
 
 static int watch_one_dir(struct watch_dir *wd)
 {
-	int ret = kern_path(wd->path, LOOKUP_FOLLOW, &wd->kpath);
+	struct path path;
+	int ret = kern_path(wd->path, LOOKUP_FOLLOW, &path);
+
 	if (ret) {
 		pr_info("path not ready: %s (%d)\n", wd->path, ret);
 		return ret;
 	}
-	wd->inode = d_inode(wd->kpath.dentry);
-	ihold(wd->inode);
-
-	ret = add_mark_on_inode(wd->inode, wd->mask, &wd->mark);
+	/* The mark pins the inode; do not hold the mount until shutdown. */
+	ret = add_mark_on_inode(d_inode(path.dentry), wd->mask, &wd->mark);
+	path_put(&path);
 	if (ret) {
 		pr_err("Add mark failed for %s (%d)\n", wd->path, ret);
-		path_put(&wd->kpath);
-		iput(wd->inode);
-		wd->inode = NULL;
 		return ret;
 	}
 	pr_info("watching %s\n", wd->path);
@@ -164,14 +160,6 @@ static void unwatch_one_dir(struct watch_dir *wd)
 		fsnotify_destroy_mark(wd->mark, g);
 		fsnotify_put_mark(wd->mark);
 		wd->mark = NULL;
-	}
-	if (wd->inode) {
-		iput(wd->inode);
-		wd->inode = NULL;
-	}
-	if (wd->kpath.dentry) {
-		path_put(&wd->kpath);
-		memset(&wd->kpath, 0, sizeof(wd->kpath));
 	}
 }
 
