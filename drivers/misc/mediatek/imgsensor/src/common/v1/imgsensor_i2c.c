@@ -42,26 +42,48 @@ static const struct of_device_id gof_device_id_2[] = {
 static int
 imgsensor_i2c_probe_0(struct i2c_client *client, const struct i2c_device_id *id)
 {
-	gi2c.inst[IMGSENSOR_I2C_DEV_0].pi2c_client = client;
+	struct IMGSENSOR_I2C_INST *inst = &gi2c.inst[IMGSENSOR_I2C_DEV_0];
+
+	mutex_lock(&inst->lock);
+	inst->pi2c_client = client;
+	mutex_unlock(&inst->lock);
 	return 0;
 }
 
 static int
 imgsensor_i2c_probe_1(struct i2c_client *client, const struct i2c_device_id *id)
 {
-	gi2c.inst[IMGSENSOR_I2C_DEV_1].pi2c_client = client;
+	struct IMGSENSOR_I2C_INST *inst = &gi2c.inst[IMGSENSOR_I2C_DEV_1];
+
+	mutex_lock(&inst->lock);
+	inst->pi2c_client = client;
+	mutex_unlock(&inst->lock);
 	return 0;
 }
 
 static int
 imgsensor_i2c_probe_2(struct i2c_client *client, const struct i2c_device_id *id)
 {
-	gi2c.inst[IMGSENSOR_I2C_DEV_2].pi2c_client = client;
+	struct IMGSENSOR_I2C_INST *inst = &gi2c.inst[IMGSENSOR_I2C_DEV_2];
+
+	mutex_lock(&inst->lock);
+	inst->pi2c_client = client;
+	mutex_unlock(&inst->lock);
 	return 0;
 }
 
 static int imgsensor_i2c_remove(struct i2c_client *client)
 {
+	int i;
+
+	for (i = 0; i < IMGSENSOR_I2C_DEV_MAX_NUM; i++) {
+		struct IMGSENSOR_I2C_INST *inst = &gi2c.inst[i];
+
+		mutex_lock(&inst->lock);
+		if (inst->pi2c_client == client)
+			inst->pi2c_client = NULL;
+		mutex_unlock(&inst->lock);
+	}
 	return 0;
 }
 
@@ -109,6 +131,9 @@ enum IMGSENSOR_RETURN imgsensor_i2c_create(void)
 	int i;
 
 	for (i = 0; i < IMGSENSOR_I2C_DEV_MAX_NUM; i++)
+		mutex_init(&gi2c.inst[i].lock);
+
+	for (i = 0; i < IMGSENSOR_I2C_DEV_MAX_NUM; i++)
 		i2c_add_driver(&gi2c_driver[i]);
 
 	return IMGSENSOR_RETURN_SUCCESS;
@@ -150,9 +175,15 @@ enum IMGSENSOR_RETURN imgsensor_i2c_buffer_mode(int enable)
 
 	pr_debug("i2c_buf_mode_en %d\n", enable);
 
+	mutex_lock(&pinst->lock);
+	if (!pinst->pi2c_client || !pinst->pi2c_client->adapter) {
+		mutex_unlock(&pinst->lock);
+		return IMGSENSOR_RETURN_ERROR;
+	}
 	ret = (enable) ?
 		hw_trig_i2c_enable(pinst->pi2c_client->adapter) :
 		hw_trig_i2c_disable(pinst->pi2c_client->adapter);
+	mutex_unlock(&pinst->lock);
 
 	return ret;
 }
@@ -166,10 +197,20 @@ enum IMGSENSOR_RETURN imgsensor_i2c_read(
 	u16 id,
 	int speed)
 {
-	struct IMGSENSOR_I2C_INST *pinst = pi2c_cfg->pinst;
+	struct IMGSENSOR_I2C_INST *pinst;
 	enum   IMGSENSOR_RETURN    ret   = IMGSENSOR_RETURN_SUCCESS;
 
-	mutex_lock(&pi2c_cfg->i2c_mutex);
+	if (!pi2c_cfg || !pi2c_cfg->pinst || !pwrite_data || !write_length ||
+	    !pread_data || !read_length)
+		return IMGSENSOR_RETURN_ERROR;
+
+	pinst = pi2c_cfg->pinst;
+	mutex_lock(&pinst->lock);
+	if (!pinst->pi2c_client || !pinst->pi2c_client->adapter) {
+		mutex_unlock(&pinst->lock);
+		return IMGSENSOR_RETURN_ERROR;
+	}
+
 
 	pinst->msg[0].addr  = id >> 1;
 	pinst->msg[0].flags = 0;
@@ -202,7 +243,7 @@ enum IMGSENSOR_RETURN imgsensor_i2c_read(
 		ret = IMGSENSOR_RETURN_ERROR;
 	}
 
-	mutex_unlock(&pi2c_cfg->i2c_mutex);
+	mutex_unlock(&pinst->lock);
 
 	return ret;
 }
@@ -215,14 +256,26 @@ enum IMGSENSOR_RETURN imgsensor_i2c_write(
 	u16 id,
 	int speed)
 {
-	struct IMGSENSOR_I2C_INST *pinst = pi2c_cfg->pinst;
+	struct IMGSENSOR_I2C_INST *pinst;
 	enum   IMGSENSOR_RETURN    ret   = IMGSENSOR_RETURN_SUCCESS;
-	struct i2c_msg     *pmsg  = pinst->msg;
+	struct i2c_msg     *pmsg;
 	u8                 *pdata = pwrite_data;
-	u8                 *pend  = pwrite_data + write_length;
+	u8                 *pend;
 	int i   = 0;
 
-	mutex_lock(&pi2c_cfg->i2c_mutex);
+	if (!pi2c_cfg || !pi2c_cfg->pinst || !pwrite_data || !write_length ||
+	    !write_per_cycle || write_length % write_per_cycle ||
+	    write_length / write_per_cycle > IMGSENSOR_I2C_CMD_LENGTH_MAX)
+		return IMGSENSOR_RETURN_ERROR;
+
+	pinst = pi2c_cfg->pinst;
+	mutex_lock(&pinst->lock);
+	if (!pinst->pi2c_client || !pinst->pi2c_client->adapter) {
+		mutex_unlock(&pinst->lock);
+		return IMGSENSOR_RETURN_ERROR;
+	}
+	pmsg = pinst->msg;
+	pend = pdata + write_length;
 
 	while (pdata < pend && i < IMGSENSOR_I2C_CMD_LENGTH_MAX) {
 		pmsg->addr  = id >> 1;
@@ -256,14 +309,18 @@ enum IMGSENSOR_RETURN imgsensor_i2c_write(
 		ret = IMGSENSOR_RETURN_ERROR;
 	}
 
-	mutex_unlock(&pi2c_cfg->i2c_mutex);
+	mutex_unlock(&pinst->lock);
 
 	return ret;
 }
 
 void imgsensor_i2c_filter_msg(struct IMGSENSOR_I2C_CFG *pi2c_cfg, bool en)
 {
+	if (!pi2c_cfg || !pi2c_cfg->pinst)
+		return;
+	mutex_lock(&pi2c_cfg->pinst->lock);
 	pi2c_cfg->pinst->status.filter_msg = en;
+	mutex_unlock(&pi2c_cfg->pinst->lock);
 }
 
 #ifdef IMGSENSOR_LEGACY_COMPAT
