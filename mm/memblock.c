@@ -1873,97 +1873,6 @@ int free_memblock_runtime(phys_addr_t phy_addr, phys_addr_t size)
 }
 EXPORT_SYMBOL(free_memblock_runtime);
 
-/* Sample to use*/
-static int atc_release_reserved(struct seq_file *m)
-{
-	seq_printf(m, "release memblock done min_free_kbytes: 0x%08x\n", min_free_kbytes);
-	//free_memblock_runtime(0x18000000, (0x100000*16));
-	return 0;
-}
-
-enum {
-	_ALLOC_POLICY_START,
-	_ALLOC_ONE_PAGE,
-	_ALLOC_4M_PAGE,
-	_ALLOC_32M_PAGE,
-	_ALLOC_UNCON_4MPAGE,
-	_ALLOC_RELEASE_MEMBLK,
-	_ALLOC_POLICY_END,
-};
-
-unsigned int alloc_4k         = _ALLOC_ONE_PAGE;
-unsigned int alloc_4m         = _ALLOC_4M_PAGE;
-unsigned int alloc_32m        = _ALLOC_32M_PAGE;
-unsigned int alloc_uncon      = _ALLOC_UNCON_4MPAGE;
-unsigned int release_reserved = _ALLOC_RELEASE_MEMBLK;
-
-static int atc_memblock_debug_show(struct seq_file *m, void *private)
-{
-	unsigned int *t = m->private;
-	struct page *p = NULL;
-	unsigned int i = 0;
-
-	seq_printf(m, "get debug info type : %d \n", *t);
-	switch (*t) {
-		case _ALLOC_ONE_PAGE:
-			seq_printf(m, "alloc one page\n");
-			p = alloc_page(GFP_KERNEL);
-			if (!p) {
-			seq_printf(m, "alloc_page 4k page fail \n");
-			} else {
-			seq_printf(m, "alloc_page 4k page success \n");
-			}
-			break;
-		case _ALLOC_4M_PAGE:
-			seq_printf(m, "alloc 4M phy continues pages \n");
-			p = alloc_pages(GFP_KERNEL, 10);
-			if (!p) {
-			seq_printf(m, "alloc_page 4M page fail \n");
-			} else {
-			seq_printf(m, "alloc_page 4M page success \n");
-			}
-			break;
-		case _ALLOC_32M_PAGE:
-			seq_printf(m, "alloc 32M continues pages\n");
-			p = alloc_pages(GFP_KERNEL, 14);
-			if (!p) {
-			seq_printf(m, "alloc_page 32M page fail \n");
-			} else {
-			seq_printf(m, "alloc_page 32M page success \n");
-			}
-			break;
-		case _ALLOC_RELEASE_MEMBLK:
-			seq_printf(m, "release reserved memory 0x60000000 \n");
-			atc_release_reserved(m);
-			break;
-		case _ALLOC_UNCON_4MPAGE:
-			seq_printf(m, "release 1K pages one by one: \n");
-			for(i = 0; i < 1024; i++) {
-				p = alloc_page(GFP_KERNEL);
-				if (!p) {
-					seq_printf(m , "alloc fail, alloc p is NULL \n");
-					break;
-				}
-			}
-			seq_printf(m, "alloc 1024 pages done! \n");
-		default:
-			break;
-	}
-
-	return 0;
-}
-
-static int memblock_debug_atc_func(struct inode *inode, struct file *file)
-{
-	return single_open(file, atc_memblock_debug_show, inode->i_private);
-}
-static const struct file_operations memblock_debug_atc = {
-	.open = memblock_debug_atc_func,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-
 #endif
 
 static int memblock_debug_show(struct seq_file *m, void *private)
@@ -2009,13 +1918,6 @@ static int __init memblock_init_debugfs(void)
 	debugfs_create_file("reserved", S_IRUGO, root, &memblock.reserved, &memblock_debug_fops);
 #ifdef CONFIG_HAVE_MEMBLOCK_PHYS_MAP
 	debugfs_create_file("physmem", S_IRUGO, root, &memblock.physmem, &memblock_debug_fops);
-#endif
-#if defined(CONFIG_MEMBLK_RELEASE_POLICY)
-	debugfs_create_file("4k", S_IRUGO, root, &alloc_4k, &memblock_debug_atc);
-	debugfs_create_file("4m", S_IRUGO, root, &alloc_4m, &memblock_debug_atc);
-	debugfs_create_file("32m", S_IRUGO, root, &alloc_32m, &memblock_debug_atc);
-	debugfs_create_file("release", S_IRUGO, root, &release_reserved, &memblock_debug_atc);
-	debugfs_create_file("4kk", S_IRUGO, root, &alloc_uncon, &memblock_debug_atc);
 #endif
 
 	return 0;
