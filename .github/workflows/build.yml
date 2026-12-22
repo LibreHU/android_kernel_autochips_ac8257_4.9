@@ -51,11 +51,11 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: '3.12'
 
@@ -131,7 +131,7 @@ jobs:
           echo "recovery cmdline append: $CMDLINE_APPEND" >> dist/BUILD_INFO.txt
           sha256sum dist/* | tee -a dist/BUILD_INFO.txt
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: ac8257-kernel-${{ github.sha }}
           path: dist/
@@ -179,7 +179,7 @@ jobs:
             dist/Image.gz-dtb dist/config dist/BUILD_INFO.txt dist/release.txt --clobber
           [ -f dist/librehu_connectivity_ksu.zip ] && gh release upload "$TAG" dist/librehu_connectivity_ksu.zip --clobber || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: failure()
         with:
           name: build-log-${{ github.sha }}
