@@ -584,3 +584,20 @@ I2C 6 0x40, pilote par LibreHU-service, perd probablement ses registres quand la
   est deconnecte puis reconnecte dans son role (peripherique : `mt_usb_dev_disconnect()` / `mt_usb_connect()` ;
   hote : `mt_usb_host_disconnect()` / `mt_usb_host_connect()`), comme cette bascule ; duree de la deconnexion :
   `/sys/module/usb20/parameters/otg_replug_ms` (300 ms, 0 = coupe) ; a tester.
+
+## Correctifs du 22/12/2026 (arret, Wi-Fi Direct, cameras, MetaZone)
+
+Trois viennent du noyau d'[ItzHoffe](https://github.com/ItzHoffe/android_kernel_autochips_ac8257_4.9) (KernelSU, Wi-Fi, cameras).
+Meme code sur `rc-4.19.325`, `stable-4.9.337`, `test/rc-4.19.325-jancar` et `test/st7123-tpd`. Pas encore essayes sur
+une unite.
+
+- **KernelSU** (`pkg_observer.c`) : le chemin de `/data/system` et de `/data/adb` est rendu des que la surveillance est
+  posee. Avant, `/data` ne pouvait pas etre demonte a l'arret (« Device or resource busy ») et son journal etait rejoue au
+  demarrage. Essai en machine virtuelle (4.9 et 4.19) : memes evenements vus, `umount` reussi.
+- **Wi-Fi** (gen4m, `nic.c`) : `p2p0` / `ap0` n'ont plus la meme adresse que `wlan0` quand celle-ci vient du numero de
+  serie (bit local deja a 1). L'adresse Wi-Fi Direct / point d'acces change donc une fois : un appareil deja associe peut
+  demander une nouvelle association.
+- **Cameras** (`imgsensor_i2c.c`) : un bus I2C absent rend une erreur au lieu d'un pointeur NULL ; un verrou par bus. Memes
+  transferts qu'avant pour TP2850, TP2854 et TP9963.
+- **MetaZone** : une demande de plus de 2 Mio (taille de la zone) est refusee par `ioctl`.
+- **GT928** : un echec de `request_irq()` est ecrit dans le journal.
