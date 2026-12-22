@@ -1183,7 +1183,7 @@ static int tpd_irq_registration(void)
 			    request_irq(touch_irq, tpd_interrupt_handler, IRQF_TRIGGER_RISING,
 					TPD_DEVICE, NULL);
 			gtp_eint_trigger_type = IRQF_TRIGGER_RISING;
-			if (ret > 0)
+			if (ret)
 				GTP_ERROR("tpd request_irq IRQ LINE NOT AVAILABLE!.");
 		} else {
             GTP_DEBUG("###int_type=  %d\n", int_type);
@@ -1191,7 +1191,7 @@ static int tpd_irq_registration(void)
 			    request_irq(touch_irq, tpd_interrupt_handler,
 					IRQF_TRIGGER_FALLING, TPD_DEVICE, NULL);
 			gtp_eint_trigger_type = IRQF_TRIGGER_FALLING;
-			if (ret > 0)
+			if (ret)
 				GTP_ERROR("tpd request_irq IRQ LINE NOT AVAILABLE!.");
 		}
 
