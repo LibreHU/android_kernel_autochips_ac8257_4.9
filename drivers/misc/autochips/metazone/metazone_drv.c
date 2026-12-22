@@ -1857,6 +1857,10 @@ static long mtz_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		ret = -4;
 		goto ioctl_err;
 	}
+	if (win_ioctl.InSize > MTZ_MAX_SIZE || win_ioctl.OutSize > MTZ_MAX_SIZE) {
+		pr_err("[MTZ] ioctl buffer too large (in %u, out %u).\n", win_ioctl.InSize, win_ioctl.OutSize);
+		return -EINVAL;
+	}
 	pInBuf = win_ioctl.pInBuf;
 	pOutBuf = win_ioctl.pOutBuf;
 	pBytesReturned = win_ioctl.pBytesReturned;
