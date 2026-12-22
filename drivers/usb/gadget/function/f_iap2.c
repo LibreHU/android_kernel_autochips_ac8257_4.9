@@ -501,16 +501,17 @@ static ssize_t iap2_read(struct file *fp, char __user *buf, size_t count, loff_t
 	printk("carplay %s %s %d: iap2_dev %p\n", __FILE__, __func__, __LINE__, iap2_dev);
 	/* queue a request */
 	spin_lock_irqsave(&iap2_dev->lock, flags);
-	req = iap2_dev->rx_req;
-	req->length = count;
-	iap2_dev->rx_done = 0;
-	iap2_dev->read_finish = READ_BEGIN;
+	/* first: unbind clears online, waits for READ_FINISH, then frees rx_req */
 	if (iap2_dev->online == 0) {
 		printk("carplay %s %s %d: online == 0 \n", __FILE__, __func__, __LINE__);
 		spin_unlock_irqrestore(&iap2_dev->lock, flags);
 		r = -EIO;
 		goto done;
 	}
+	req = iap2_dev->rx_req;
+	req->length = count;
+	iap2_dev->rx_done = 0;
+	iap2_dev->read_finish = READ_BEGIN;
 	spin_unlock_irqrestore(&iap2_dev->lock, flags);
 
 	ret = usb_ep_queue(iap2_dev->ep_out, req, GFP_ATOMIC);
@@ -662,8 +663,10 @@ static ssize_t iap2_write(struct file *fp, const char __user *buf, size_t count,
 			/* zero this so we don't try to free it on error exit */
 			req = 0;
 		}else{
+			/* 1 s without a free request: the host does not read */
 			printk("carplay %s %s %d: req == 0 \n", __FILE__, __func__, __LINE__ );
 			r = -EIO;
+			break;
 		}
 
 	}
