@@ -66,6 +66,7 @@
 extern void setCarplayConnectStatus(bool status);
 extern bool getCarplayConnectStatus(void);
 extern void startCarplayWork(void);
+extern void carplayLinkLost(void);
 extern void musb_set_vbus_by_gpio(int is_on);
 #endif
 
@@ -3124,8 +3125,7 @@ void musb_g_reset(struct musb *musb)
 	{
 		if (getCarplayConnectStatus()
 			&& musb->g.state == USB_STATE_CONFIGURED) {
-			startCarplayWork();
-			setCarplayConnectStatus(false);
+			carplayLinkLost();
 			musb_set_vbus_by_gpio(0);
 		}
 		musb_g_disconnect(musb);

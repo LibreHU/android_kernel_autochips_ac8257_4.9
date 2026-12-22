@@ -226,6 +226,7 @@ static struct kobject *musb_kobj;
 extern void setCarplayConnectStatus(bool status);
 extern bool getCarplayConnectStatus(void);
 extern void startCarplayWork(void);
+extern void carplayLinkLost(void);
 extern int carplay_suspend(void );
 extern int carplay_resume( void);
 #endif
@@ -641,8 +642,7 @@ static void musb_otg_timer_func(unsigned long data)
 #ifdef CONFIG_ATC_CARPLAY_FEATURE
 		printk("carplay musb_g_disconnect musb_core\n");
 		if(getCarplayConnectStatus()){
-			startCarplayWork();
-			setCarplayConnectStatus(false);
+			carplayLinkLost();
 			/*close vbus and open vbus at switch to host mode*/
 			musb_set_vbus_by_gpio(0);
 		}
