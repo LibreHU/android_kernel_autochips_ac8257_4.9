@@ -33,6 +33,31 @@ fin).
 | P1 | perf | KPTI force sur Cortex-A53 (non touche par Meltdown) des que `CONFIG_RANDOMIZE_BASE=y`, meme sans decalage KASLR | `arch/arm64/kernel/cpufeature.c` | force seulement si `kaslr_offset() > 0` (comme le `kaslr_requires_kpti()` amont) ; `kpti=1` le force toujours |
 | P2 | perf | Filtres seccomp (a chaque appel systeme d'une appli) et eBPF de netd interpretes | defconfig, `kernel/bpf/core.c` | `CONFIG_BPF_JIT=y`, JIT actif par defaut (Android 9 n'ecrit pas `net.core.bpf_jit_enable`) ; un programme non traduit reste interprete |
 
+## Wi-Fi (24/12/2026)
+
+Pilote `gen4m` (`drivers/misc/mediatek/connectivity/wlan/core/gen4m`), meme correctif sur les deux branches de test :
+4.9 `4bf1ee58b`, `4b3c4d6fc`, `90b3ef252` ; 4.19 `beaeb1618`, `e4ff5391d`, `0ee7a3191`. Defauts d'origine MediaTek :
+longueurs recues par radio crues sur parole. Pas encore dans les branches des ROM (`stable-4.9.337`, `rc-4.19.325`).
+
+| Gravite | Probleme | Fichier | Correctif |
+|---|---|---|---|
+| haut | Demande de mesure 802.11k : plus de 64 canaux ecrits dans une table de 64 (166 octets de trop au maximum) | `mgmt/rrm.c` | nombre borne |
+| haut | Meme demande, plusieurs mesures en mode table : un appel imbrique par mesure, pile du noyau epuisee | `mgmt/rrm.c` | mesure suivante par message : pile constante |
+| haut | Block Ack Request pour un TID de 8 a 15, table de 8 | `nic/que_mgt.c` | TID refuse |
+| moyen | Demande de changement de borne 802.11v : champs annonces mais absents, longueur negative | `mgmt/wnm.c` | champ absent ignore |
+| moyen | Liste des bornes voisines tronquee ou trop courte : lecture hors de la trame | `mgmt/ais_fsm.c`, `mgmt/rrm.c` | tailles verifiees avant lecture |
+| moyen | Paquet DHCP de moins de 248 octets, option coupee : lecture hors du paquet | `nic/que_mgt.c` | tailles verifiees |
+| moyen | Mesure repetee : reprenait au dernier element et s'arretait | `mgmt/rrm.c` | reprise au premier element |
+| moyen | Sous-elements vides (rapport de canaux, SSID) : longueur 0 - 1 = 255 | `mgmt/rrm.c` | element ignore |
+| moyen | Point d'acces, SA Query (802.11w) : paquet jamais rendu quand la demande est refusee | `mgmt/rsn.c` | verifications avant l'allocation |
+| moyen | Minuterie SA Query active apres le depart d'un client | `mgmt/cnm_mem.c` | arretee avec la fiche du client |
+| moyen | Balise du point d'acces : donnees de `hostapd` copiees sans limite dans 600 octets | `mgmt/p2p_func.c`, `mgmt/bss.c` | en-tete verifie, fin coupee, element sans place non ajoute |
+| bas | Manque de memoire, reponse MSCS courte, rapport de refus ecrit a la mauvaise adresse | `mgmt/rrm.c`, `mgmt/rsn.c`, `mgmt/assoc.c`, `mgmt/mscs.c` | verifies |
+
+Essais sur PC : fonctions du pilote copiees telles quelles, trames fabriquees, AddressSanitizer. Avant : ecritures et
+lectures hors limites ; apres : aucune, et meme resultat pour les trames normales. SA Query, minuterie, TID et cas de
+manque de memoire : code relu, pas rejoue. Pas d'essai sur l'unite.
+
 ## Pas change, et pourquoi
 
 - `CONFIG_JUMP_LABEL` : le noyau est compile avec clang 6 (comme le stock, pour les CRC des modules), qui ne gere pas
@@ -53,4 +78,6 @@ fin).
    `adb shell 'dmesg | grep -i "SLP\|standby pin\|suspend refused"'`.
 3. Luminosite : glissement fluide ; ecran normal apres un reveil.
 4. Wi-Fi, BT, GPS, FM (modules stock ou zip `librehu_connectivity`), donnees mobiles et partage de connexion.
+   Correctifs Wi-Fi : modules de la meme CI (ceux du stock ne les ont pas) ou noyau `lto32` ; connexion a la box,
+   telephone sur le point d'acces, Android Auto ou CarPlay sans fil.
 5. KPTI : `adb shell 'dmesg | grep -i "page table isolation\|KASLR"'`.
