@@ -1946,6 +1946,7 @@ uint32_t assocProcessRxAssocReqFrame(IN struct ADAPTER *prAdapter,
 				} else {
 					DBGLOG(SAA, LOUD,
 						"allocate memory for prStaRec->pucAssocReqIe failed!\n");
+					prStaRec->u2AssocReqIeLen = 0;
 					return WLAN_STATUS_RESOURCES;
 				}
 			}
