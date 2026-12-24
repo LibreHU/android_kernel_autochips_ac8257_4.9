@@ -7270,7 +7270,8 @@ static u_int8_t aisCandPrefIEIsExist(uint8_t *pucSubIe, uint8_t ucLength)
 	uint16_t u2Offset = 0;
 
 	IE_FOR_EACH(pucSubIe, ucLength, u2Offset) {
-		if (IE_ID(pucSubIe) == ELEM_ID_NR_BSS_TRANSITION_CAND_PREF)
+		if (IE_ID(pucSubIe) == ELEM_ID_NR_BSS_TRANSITION_CAND_PREF &&
+		    IE_LEN(pucSubIe) >= 1)
 			return TRUE;
 	}
 	return FALSE;
@@ -7281,7 +7282,8 @@ static uint8_t aisGetNeighborApPreference(uint8_t *pucSubIe, uint8_t ucLength)
 	uint16_t u2Offset = 0;
 
 	IE_FOR_EACH(pucSubIe, ucLength, u2Offset) {
-		if (IE_ID(pucSubIe) == ELEM_ID_NR_BSS_TRANSITION_CAND_PREF)
+		if (IE_ID(pucSubIe) == ELEM_ID_NR_BSS_TRANSITION_CAND_PREF &&
+		    IE_LEN(pucSubIe) >= 1)
 			return pucSubIe[2];
 	}
 	/* If no preference element is presence, give default value(lowest) 0,
@@ -7295,7 +7297,8 @@ static uint64_t aisGetBssTermTsf(uint8_t *pucSubIe, uint8_t ucLength)
 	uint16_t u2Offset = 0;
 
 	IE_FOR_EACH(pucSubIe, ucLength, u2Offset) {
-		if (IE_ID(pucSubIe) == ELEM_ID_NR_BSS_TERMINATION_DURATION)
+		if (IE_ID(pucSubIe) == ELEM_ID_NR_BSS_TERMINATION_DURATION &&
+		    IE_LEN(pucSubIe) >= sizeof(uint64_t))
 			return *(uint64_t *) &pucSubIe[2];
 	}
 	/* If no preference element is presence, give default value(lowest) 0 */
@@ -7317,17 +7320,23 @@ uint32_t aisCollectNeighborAP(struct ADAPTER *prAdapter, uint8_t *pucApBuf,
 	char log[256] = {0};
 	int32_t cnt = 0;
 
-	if (!prIe || !u2ApBufLen || u2ApBufLen < prIe->ucLength)
+	if (!prIe || u2ApBufLen < ELEM_HDR_LEN || u2ApBufLen < prIe->ucLength)
 		return 0;
 	LINK_MERGE_TO_TAIL(&prAPlist->rFreeLink, &prAPlist->rUsingLink);
 	for (c2BufLen = u2ApBufLen; c2BufLen > 0; c2BufLen -= IE_SIZE(prIe),
 	     prIe = (struct IE_NEIGHBOR_REPORT *)((uint8_t *) prIe +
 						  IE_SIZE(prIe))) {
+		if (c2BufLen < ELEM_HDR_LEN || c2BufLen < IE_SIZE(prIe)) {
+			DBGLOG(AIS, WARN, "Truncated neighbor report\n");
+			break;
+		}
+
 		/* BIT0-1: AP reachable, BIT2: same security with current
 		 ** setting,
 		 ** BIT3: same authenticator with current AP
 		 */
-		if (prIe->ucId != ELEM_ID_NEIGHBOR_REPORT)
+		if (prIe->ucId != ELEM_ID_NEIGHBOR_REPORT ||
+		    IE_SIZE(prIe) < sizeof(*prIe))
 			continue;
 
 		if (prAPlist->rUsingLink.u4NumElem >= WNM_MAX_NEIGHBOR_REPORT)
@@ -7381,11 +7390,6 @@ uint32_t aisCollectNeighborAP(struct ADAPTER *prAdapter, uint8_t *pucApBuf,
 		if (prNeighborAP->fgPrefPresence &&
 		    prNeighborAP->ucPreference == 0)
 			u2PrefIsZeroCount++;
-
-		if (c2BufLen < IE_SIZE(prIe)) {
-			DBGLOG(AIS, WARN, "Truncated neighbor report\n");
-			break;
-		}
 	}
 	prAisSpecBssInfo->rNeiApRcvTime = kalGetTimeTick();
 	prAisSpecBssInfo->u4NeiApValidInterval =

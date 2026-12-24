@@ -8399,6 +8399,10 @@ void qmHandleRxDhcpPackets(struct ADAPTER *prAdapter,
 		ETHER_HEADER_LEN + ipHLen + udpLen))
 		return;
 
+	/* 248 bytes from the udp header to the beginning of dhcp option */
+	if (udpLen < 248)
+		return;
+
 	prBootp = (struct BOOTP_PROTOCOL *) &pucUdpBody[8];
 
 	WLAN_GET_FIELD_BE32(&prBootp->aucOptions[0],
@@ -8415,12 +8419,22 @@ void qmHandleRxDhcpPackets(struct ADAPTER *prAdapter,
 	 *    if so, while condition should be removed?
 	 */
 	while (i < udpLen - 248) {
+		/* stop at an option which is cut, only the end mark has no
+		 * length
+		 */
+		if (prBootp->aucOptions[i + 4] != 255 &&
+			(i + 2 > udpLen - 248 || i + 2 +
+			prBootp->aucOptions[i + 5] > udpLen - 248))
+			break;
+
 		/* bcz of the strange struct BOOTP_PROTOCOL *,
 		 * the dhcp magic code was count in dhcp options
 		 * so need to [i + 4] to skip it
 		 */
 		switch (prBootp->aucOptions[i + 4]) {
 		case 3:
+			if (prBootp->aucOptions[i + 5] < 4)
+				break;
 			/* both dhcp ack and offer will update it */
 			if (prBootp->aucOptions[i + 6] ||
 				prBootp->aucOptions[i + 7] ||
@@ -8437,6 +8451,8 @@ void qmHandleRxDhcpPackets(struct ADAPTER *prAdapter,
 			dhcpGatewayGot = 1;
 			break;
 		case 53:
+			if (prBootp->aucOptions[i + 5] < 1)
+				break;
 			if (prBootp->aucOptions[i + 6] != 0x02
 			    && prBootp->aucOptions[i + 6] != 0x05) {
 				DBGLOG(INIT, WARN,
@@ -8900,6 +8916,12 @@ void qmHandleRxReorderWinShift(IN struct ADAPTER *prAdapter,
 	prStaRec = cnmGetStaRecByIndex(prAdapter, ucStaRecIdx);
 	if (prStaRec == NULL) {
 		/* ASSERT(prStaRec); */
+		return;
+	}
+
+	/* a BAR has room for 16 TIDs, the table for CFG_RX_MAX_BA_TID_NUM */
+	if (ucTid >= CFG_RX_MAX_BA_TID_NUM) {
+		DBGLOG(QM, WARN, "QM: (Warning) BAR for TID %d\n", ucTid);
 		return;
 	}
 

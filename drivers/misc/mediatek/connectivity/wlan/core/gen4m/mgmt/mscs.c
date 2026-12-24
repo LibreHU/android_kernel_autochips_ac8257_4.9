@@ -690,6 +690,8 @@ void mscsProcessRobustAVStreaming(IN struct ADAPTER *prAdapter,
 
 	switch (prRxFrame->ucAction) {
 	case ACTION_MSCS_RSP:
+		if (prSwRfb->u2PacketLen < sizeof(*prRxFrame))
+			break;
 		DBGLOG(RX, INFO,
 			"Received MSCS response with status:%d\n",
 			prRxFrame->u2StatusCode);
@@ -704,8 +706,10 @@ void mscsProcessRobustAVStreaming(IN struct ADAPTER *prAdapter,
 			IE_FOR_EACH(pucIE, u2IELength, u2Offset) {
 				switch (IE_ID(pucIE)) {
 				case ELEM_ID_RESERVED:
-					if (IE_LEN(pucIE) >
-						MSCS_DESC_MANDATORY_LEN &&
+					/* mscsDelFiveTuple() reads 12 bytes */
+					if (IE_SIZE(pucIE) >=
+						GET_SRC_IP_BY_IE(pucIE) +
+						12 - pucIE &&
 						IE_ID_EXT(pucIE) ==
 						ELEM_ID_EXT_MSCS_DESC) {
 						mscsDelFiveTuple(prAdapter,
