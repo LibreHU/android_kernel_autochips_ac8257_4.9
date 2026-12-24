@@ -55,8 +55,8 @@ longueurs recues par radio crues sur parole. Pas encore dans les branches des RO
 | bas | Manque de memoire, reponse MSCS courte, rapport de refus ecrit a la mauvaise adresse | `mgmt/rrm.c`, `mgmt/rsn.c`, `mgmt/assoc.c`, `mgmt/mscs.c` | verifies |
 
 Essais sur PC : fonctions du pilote copiees telles quelles, trames fabriquees, AddressSanitizer. Avant : ecritures et
-lectures hors limites ; apres : aucune, et meme resultat pour les trames normales. SA Query, minuterie, TID et cas de
-manque de memoire : code relu, pas rejoue. Pas d'essai sur l'unite.
+lectures hors limites, paquets perdus ; apres : aucun, et meme resultat pour les trames normales. Ligne « bas » : code
+relu, pas rejoue. Pas d'essai sur l'unite.
 
 ## Pas change, et pourquoi
 
