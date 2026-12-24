@@ -755,6 +755,10 @@ static void cnmStaRoutinesForAbort(struct ADAPTER *prAdapter,
 	/* To do: free related resources, e.g. timers, buffers, etc */
 	cnmTimerStopTimer(prAdapter, &prStaRec->rTxReqDoneOrRxRespTimer);
 	cnmTimerStopTimer(prAdapter, &prStaRec->rDeauthTxDoneTimer);
+#if CFG_SUPPORT_802_11W
+	/* cnmStaRecAlloc() clears the record, a timer still listed too */
+	cnmTimerStopTimer(prAdapter, &prStaRec->rPmfCfg.rSAQueryTimer);
+#endif
 	prStaRec->fgTransmitKeyExist = FALSE;
 
 	prStaRec->fgSetPwrMgtBit = FALSE;

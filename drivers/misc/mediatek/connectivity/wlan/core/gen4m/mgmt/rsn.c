@@ -2868,6 +2868,8 @@ void rsnStartSaQueryTimer(IN struct ADAPTER *prAdapter,
 			   ACTION_SA_QUERY_TR_ID_LEN);
 		DBGLOG(RSN, INFO,
 		       "MFP: Fail to alloc buffer for sa query id list\n");
+		/* the list is gone, and its length with it */
+		prBssSpecInfo->u4SaQueryCount = 0;
 		cnmMgtPktFree(prAdapter, prMsduInfo);
 		return;
 	}
@@ -3028,6 +3030,11 @@ void rsnSaQueryRequest(IN struct ADAPTER *prAdapter, IN struct SW_RFB *prSwRfb)
 	}
 #endif
 
+	if (!prBssInfo->prStaRecOfAP) {
+		DBGLOG(RSN, INFO, "prBssInfo->prStaRecOfAP is null!\n");
+		return;
+	}
+
 	DBGLOG(RSN, INFO,
 	       "IEEE 802.11: Sending SA Query Response to " MACSTR "\n",
 	       MAC2STR(prStaRec->aucMacAddr));
@@ -3056,11 +3063,6 @@ void rsnSaQueryRequest(IN struct ADAPTER *prAdapter, IN struct SW_RFB *prSwRfb)
 		   ACTION_SA_QUERY_TR_ID_LEN);
 
 	u2PayloadLen = 2 + ACTION_SA_QUERY_TR_ID_LEN;
-
-	if (!prBssInfo->prStaRecOfAP) {
-		DBGLOG(RSN, INFO, "prBssInfo->prStaRecOfAP is null!\n");
-		return;
-	}
 
 	/* 4 <3> Update information of MSDU_INFO_T */
 	TX_SET_MMPDU(prAdapter,
@@ -3676,17 +3678,6 @@ void rsnApSaQueryRequest(IN struct ADAPTER *prAdapter,
 		return;
 	}
 
-	DBGLOG(RSN, INFO,
-	       "IEEE 802.11: Sending SA Query Response to " MACSTR "\n",
-	       MAC2STR(prStaRec->aucMacAddr));
-
-	prMsduInfo = (struct MSDU_INFO *)cnmMgtPktAlloc(prAdapter,
-							MAC_TX_RESERVED_FIELD +
-							PUBLIC_ACTION_MAX_LEN);
-
-	if (!prMsduInfo)
-		return;
-
 	/* drop cipher mismatch */
 	if (rsnCheckBipKeyInstalled(prAdapter, prStaRec)) {
 		if (prSwRfb->fgIsCipherMS ||
@@ -3698,6 +3689,17 @@ void rsnApSaQueryRequest(IN struct ADAPTER *prAdapter,
 			return;
 		}
 	}
+
+	DBGLOG(RSN, INFO,
+	       "IEEE 802.11: Sending SA Query Response to " MACSTR "\n",
+	       MAC2STR(prStaRec->aucMacAddr));
+
+	prMsduInfo = (struct MSDU_INFO *)cnmMgtPktAlloc(prAdapter,
+							MAC_TX_RESERVED_FIELD +
+							PUBLIC_ACTION_MAX_LEN);
+
+	if (!prMsduInfo)
+		return;
 
 	prTxFrame = (struct ACTION_SA_QUERY_FRAME *)
 	    ((unsigned long)(prMsduInfo->prPacket) + MAC_TX_RESERVED_FIELD);
