@@ -118,6 +118,13 @@ void rrmProcessNeighborReportResonse(struct ADAPTER *prAdapter,
 	ASSERT(prSwRfb);
 	ASSERT(prNeighborResponse);
 
+	if (prSwRfb->u2PacketLen <
+		OFFSET_OF(struct ACTION_NEIGHBOR_REPORT_FRAME, aucInfoElem)) {
+		DBGLOG(RRM, WARN, "Too short neighbor report, %d bytes\n",
+			prSwRfb->u2PacketLen);
+		return;
+	}
+
 	DBGLOG(RRM, INFO,
 		"[%d] Neighbor Resp From " MACSTR ", DialogToken %d\n",
 		ucBssIndex,
@@ -250,10 +257,14 @@ void rrmComposeRmRejectRep(struct ADAPTER *prAdapter,
 
 #if CFG_SUPPORT_ASSURANCE
 	prAisSpecificBssInfo = aisGetAisSpecBssInfo(prAdapter, ucBssIndex);
-	if (prAisSpecificBssInfo->fgBcnReptErrReasonEnable) {
+	/* the callers only checked the room for the 5 bytes above */
+	if (prAisSpecificBssInfo->fgBcnReptErrReasonEnable &&
+	    prRep->u2ReportFrameLen +
+	    sizeof(struct IE_ASSURANCE_BEACON_REPORT) <=
+	    RM_REPORT_FRAME_MAX_LENGTH) {
 		struct IE_ASSURANCE_BEACON_REPORT *ie =
 			(struct IE_ASSURANCE_BEACON_REPORT *)
-			prRep->pucReportFrameBuff + prRep->u2ReportFrameLen;
+			(prRep->pucReportFrameBuff + prRep->u2ReportFrameLen);
 
 		ie->ucId = ELEM_ID_VENDOR;
 		ie->ucLength =
@@ -476,7 +487,7 @@ schedule_next:
 				fgNewLoop = TRUE;
 				prRmReq->fgInitialLoop = FALSE;
 				prRmReq->u2Repetitions--;
-				prRmReq->prCurrMeasElem =
+				prCurrReq = prRmReq->prCurrMeasElem =
 					(struct IE_MEASUREMENT_REQ *)
 						prRmReq->pucReqIeBuf;
 				prRmReq->u2RemainReqLen =
@@ -709,7 +720,8 @@ u_int8_t rrmFillScanMsg(struct ADAPTER *prAdapter,
 			u2IELength = prBssDesc->u2IELength;
 			IE_FOR_EACH(pucIE, u2IELength, u2Offset)
 			{
-			if (IE_ID(pucIE) != ELEM_ID_AP_CHANNEL_REPORT)
+			if (IE_ID(pucIE) != ELEM_ID_AP_CHANNEL_REPORT ||
+			    !IE_LEN(pucIE))
 				continue;
 			pucChnl = ((struct IE_AP_CHNL_REPORT *)pucIE)
 				->aucChnlList;
@@ -769,7 +781,7 @@ u_int8_t rrmFillScanMsg(struct ADAPTER *prAdapter,
 	u2RemainLen = prCurrReq->ucLength - 3 -
 		      OFFSET_OF(struct RM_BCN_REQ, aucSubElements);
 	pucSubIE = &prBeaconReq->aucSubElements[0];
-	while (u2RemainLen > 0) {
+	while (u2RemainLen >= ELEM_HDR_LEN) {
 		if (IE_SIZE(pucSubIE) > u2RemainLen)
 			break;
 		switch (pucSubIE[0]) {
@@ -793,7 +805,7 @@ u_int8_t rrmFillScanMsg(struct ADAPTER *prAdapter,
 			uint8_t ucChannelCnt = prApChnl->ucLength - 1;
 			uint8_t ucIndex = 0;
 
-			if (prBeaconReq->ucChannel == 0)
+			if (prBeaconReq->ucChannel == 0 || !prApChnl->ucLength)
 				break;
 			prMsg->eScanChannel = SCAN_CHANNEL_SPECIFIED;
 			ucOpClass = prApChnl->ucOpClass;
@@ -894,7 +906,12 @@ void rrmDoBeaconMeasurement(struct ADAPTER *prAdapter, unsigned long ulParam)
 			rrmCollectBeaconReport(prAdapter,
 				prBssDesc, ucBssIndex);
 		}
-		rrmStartNextMeasurement(prAdapter, FALSE, ucBssIndex);
+		/* by message: a direct call would nest once per element of the
+		 * request, and use up the kernel stack. No scan is expected
+		 * until then.
+		 */
+		prRmReq->rBcnRmParam.eState = RM_NO_REQUEST;
+		rrmScheduleNextRm(prAdapter, ucBssIndex);
 		return;
 	}
 	if (prConnSettings->fgIsScanReqIssued) {
@@ -914,8 +931,9 @@ void rrmDoBeaconMeasurement(struct ADAPTER *prAdapter, unsigned long ulParam)
 		if (!!(prRmReq->prCurrMeasElem->ucRequestMode &
 				RM_REQ_MODE_DURATION_MANDATORY_BIT) &&
 			MSEC_TO_SEC(dur * ucChannelListNum) > maxDurationSec) {
-			/* over threshold */
-			rrmStartNextMeasurement(prAdapter, FALSE, ucBssIndex);
+			/* over threshold, by message as above */
+			prRmReq->rBcnRmParam.eState = RM_NO_REQUEST;
+			rrmScheduleNextRm(prAdapter, ucBssIndex);
 		} else {
 
 			prRmReq->rBcnRmParam.eState = RM_ON_GOING;
@@ -1144,6 +1162,8 @@ void rrmProcessRadioMeasurementRequest(struct ADAPTER *prAdapter,
 		DBGLOG(RRM, ERROR,
 		       "Alloc %d bytes Req IE Buffer failed, No Memory\n",
 		       prRmReqParam->u2RemainReqLen);
+		rrmFreeMeasurementResources(prAdapter,
+			prAisBssInfo->ucBssIndex);
 		return;
 	}
 	kalMemCopy(prRmReqParam->pucReqIeBuf, &prRmReqFrame->aucInfoElem[0],
@@ -1162,6 +1182,8 @@ void rrmProcessRadioMeasurementRequest(struct ADAPTER *prAdapter,
 	if (!prRmRepParam->pucReportFrameBuff) {
 		DBGLOG(RRM, ERROR,
 		       "Alloc Memory for Measurement Report Frame buffer failed\n");
+		rrmFreeMeasurementResources(prAdapter,
+			prAisBssInfo->ucBssIndex);
 		return;
 	}
 	kalMemZero(prRmRepParam->pucReportFrameBuff,
@@ -1476,6 +1498,15 @@ static void rrmHandleBeaconReqSubelem(
 			 * EleID 1, Length 1, Op class 1, channel List N
 			 */
 			len = slen - 1;
+			/* the request can carry more than apChannels holds */
+			if (len > sizeof(data->apChannels) -
+				data->apChannelsLen) {
+				DBGLOG(RRM, WARN, "%u AP chnls, %u kept", len,
+					(uint32_t)sizeof(data->apChannels) -
+					data->apChannelsLen);
+				len = sizeof(data->apChannels) -
+					data->apChannelsLen;
+			}
 			for (i = 0; i < len; i++)
 				data->apChannels[i + data->apChannelsLen] =
 					subelems[3 + i];
@@ -1486,7 +1517,7 @@ static void rrmHandleBeaconReqSubelem(
 			// 2. revert (restore to revision #6)
 			// 3. integration to REL
 			if (data->apChannelsLen) {
-				for (i = 0 ; (end - pos > 3) &&
+				for (i = 0 ; (end - pos > 4) &&
 					i < data->apChannelsLen; i++) {
 					pos += kalSnprintf(pos, end - pos,
 						" %d", data->apChannels[i]);

@@ -740,7 +740,10 @@ void wnmRecvBTMRequest(IN struct ADAPTER *prAdapter, IN struct SW_RFB *prSwRfb)
 	pucOptInfo = &prRxFrame->aucOptInfo[0];
 	ucRequestMode = prBtmParam->ucRequestMode;
 	u2TmpLen = OFFSET_OF(struct ACTION_BTM_REQ_FRAME, aucOptInfo);
-	if (ucRequestMode & WNM_BSS_TM_REQ_BSS_TERMINATION_INCLUDED) {
+	/* an optional field which is not in the received frame is ignored */
+	if ((ucRequestMode & WNM_BSS_TM_REQ_BSS_TERMINATION_INCLUDED) &&
+	    prSwRfb->u2PacketLen >= u2TmpLen +
+	    sizeof(struct SUB_IE_BSS_TERM_DURATION)) {
 		struct SUB_IE_BSS_TERM_DURATION *prBssTermDuration =
 			(struct SUB_IE_BSS_TERM_DURATION *)pucOptInfo;
 
@@ -750,7 +753,9 @@ void wnmRecvBTMRequest(IN struct ADAPTER *prAdapter, IN struct SW_RFB *prSwRfb)
 		pucOptInfo += sizeof(*prBssTermDuration);
 		u2TmpLen += sizeof(*prBssTermDuration);
 	}
-	if (ucRequestMode & WNM_BSS_TM_REQ_ESS_DISASSOC_IMMINENT) {
+	if ((ucRequestMode & WNM_BSS_TM_REQ_ESS_DISASSOC_IMMINENT) &&
+	    prSwRfb->u2PacketLen > u2TmpLen &&
+	    prSwRfb->u2PacketLen > u2TmpLen + pucOptInfo[0]) {
 		kalMemCopy(prBtmParam->aucSessionURL, &pucOptInfo[1],
 			   pucOptInfo[0]);
 		prBtmParam->ucSessionURLLen = pucOptInfo[0];
