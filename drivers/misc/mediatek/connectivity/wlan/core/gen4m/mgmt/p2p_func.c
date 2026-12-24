@@ -2518,6 +2518,7 @@ p2pFuncBeaconUpdate(IN struct ADAPTER *prAdapter,
 	struct MSDU_INFO *prBcnMsduInfo = (struct MSDU_INFO *) NULL;
 	uint8_t *pucIEBuf = (uint8_t *) NULL;
 	uint8_t aucIEBuf[MAX_IE_LENGTH];
+	uint32_t u4HdrLen;
 
 	do {
 		ASSERT_BREAK((prAdapter != NULL)
@@ -2548,9 +2549,24 @@ p2pFuncBeaconUpdate(IN struct ADAPTER *prAdapter,
 			pucNewBcnBody = prBcnUpdateInfo->pucBcnBody;
 			ASSERT(u4NewBodyLen == 0);
 			u4NewBodyLen = prBcnUpdateInfo->u4BcnBodyLen;
-		} else {
-			prBcnUpdateInfo->u4BcnBodyLen = u4NewBodyLen;
 		}
+
+		u4HdrLen = pucNewBcnHdr ?
+			u4NewHdrLen : prBcnUpdateInfo->u4BcnHdrLen;
+		if (u4HdrLen < OFFSET_OF(struct WLAN_BEACON_FRAME,
+			aucInfoElem[0]) || u4HdrLen > BSS_BEACON_PKT_LEN) {
+			DBGLOG(P2P, ERROR, "Invalid beacon head, %u bytes\n",
+				u4HdrLen);
+			rWlanStatus = WLAN_STATUS_FAILURE;
+			break;
+		}
+		/* the parser skips an IE which is cut here */
+		if (u4NewBodyLen > BSS_BEACON_PKT_LEN - u4HdrLen) {
+			DBGLOG(P2P, WARN, "Beacon tail cut: %u bytes to %u\n",
+				u4NewBodyLen, BSS_BEACON_PKT_LEN - u4HdrLen);
+			u4NewBodyLen = BSS_BEACON_PKT_LEN - u4HdrLen;
+		}
+		prBcnUpdateInfo->u4BcnBodyLen = u4NewBodyLen;
 
 		/* Temp buffer body part. */
 		kalMemCopy(aucIEBuf, pucNewBcnBody, u4NewBodyLen);
@@ -2813,7 +2829,7 @@ p2pFuncProbeRespUpdate(IN struct ADAPTER *prAdapter,
 
 {
 	struct MSDU_INFO *prMsduInfo = (struct MSDU_INFO *) NULL;
-	uint32_t u4IeArraySize = 0, u4Idx = 0;
+	uint32_t u4IeArraySize = 0;
 	uint8_t *pucP2pIe = (uint8_t *) NULL;
 	uint8_t *pucWpsIe = (uint8_t *) NULL;
 	uint8_t *pucWfdIe = (uint8_t *) NULL;
@@ -2844,11 +2860,8 @@ p2pFuncProbeRespUpdate(IN struct ADAPTER *prAdapter,
 	u4IeArraySize =
 		sizeof(txProbeRspIETable) / sizeof(struct APPEND_VAR_IE_ENTRY);
 
-	for (u4Idx = 0; u4Idx < u4IeArraySize; u4Idx++) {
-		if (txProbeRspIETable[u4Idx].pfnAppendIE)
-			txProbeRspIETable[u4Idx]
-				.pfnAppendIE(prAdapter, prMsduInfo);
-	}
+	bssAppendBeaconIEs(prAdapter, prMsduInfo, txProbeRspIETable,
+		u4IeArraySize);
 
 	/* process probe response IE from supplicant */
 	pucP2pIe = (uint8_t *) cfg80211_find_vendor_ie(WLAN_OUI_WFA,
@@ -2866,19 +2879,22 @@ p2pFuncProbeRespUpdate(IN struct ADAPTER *prAdapter,
 			ProbeRespIE,
 			u4ProbeRespLen);
 
-	if (pucP2pIe) {
+	if (pucP2pIe && prMsduInfo->u2FrameLength +
+		IE_SIZE(pucP2pIe) <= BSS_BEACON_PKT_LEN) {
 		kalMemCopy(prMsduInfo->prPacket + prMsduInfo->u2FrameLength,
 				pucP2pIe, IE_SIZE(pucP2pIe));
 		prMsduInfo->u2FrameLength += IE_SIZE(pucP2pIe);
 	}
 
-	if (pucWfdIe) {
+	if (pucWfdIe && prMsduInfo->u2FrameLength +
+		IE_SIZE(pucWfdIe) <= BSS_BEACON_PKT_LEN) {
 		kalMemCopy(prMsduInfo->prPacket + prMsduInfo->u2FrameLength,
 				pucWfdIe, IE_SIZE(pucWfdIe));
 		prMsduInfo->u2FrameLength += IE_SIZE(pucWfdIe);
 	}
 
-	if (pucWpsIe) {
+	if (pucWpsIe && prMsduInfo->u2FrameLength +
+		IE_SIZE(pucWpsIe) <= BSS_BEACON_PKT_LEN) {
 		kalMemCopy(prMsduInfo->prPacket + prMsduInfo->u2FrameLength,
 				pucWpsIe, IE_SIZE(pucWpsIe));
 		prMsduInfo->u2FrameLength += IE_SIZE(pucWpsIe);
@@ -4051,6 +4067,7 @@ p2pFuncParseBeaconContent(IN struct ADAPTER *prAdapter,
 	struct P2P_SPECIFIC_BSS_INFO *prP2pSpecificBssInfo =
 		(struct P2P_SPECIFIC_BSS_INFO *) NULL;
 	uint8_t i = 0;
+	uint8_t ucRatesLen;
 	struct RSN_INFO rRsnIe;
 
 	do {
@@ -4392,13 +4409,17 @@ p2pFuncParseBeaconContent(IN struct ADAPTER *prAdapter,
 				 * before ELEM_ID_EXTENDED_SUP_RATES.
 				 */
 				DBGLOG(P2P, TRACE, "Ex Support Rate IE\n");
+				ucRatesLen = EXT_SUP_RATES_IE(pucIE)->ucLength;
+				if (ucRatesLen > RATE_NUM_SW -
+					prP2pBssInfo->ucAllSupportedRatesLen)
+					ucRatesLen = RATE_NUM_SW -
+					prP2pBssInfo->ucAllSupportedRatesLen;
 				kalMemCopy(&
 					(prP2pBssInfo->aucAllSupportedRates
 					[prP2pBssInfo->ucAllSupportedRatesLen]),
 					EXT_SUP_RATES_IE(pucIE)
 						->aucExtSupportedRates,
-					EXT_SUP_RATES_IE(pucIE)
-						->ucLength);
+					ucRatesLen);
 
 				DBGLOG_MEM8(P2P, TRACE,
 					EXT_SUP_RATES_IE(pucIE)
@@ -4407,7 +4428,7 @@ p2pFuncParseBeaconContent(IN struct ADAPTER *prAdapter,
 					->ucLength);
 
 				prP2pBssInfo->ucAllSupportedRatesLen +=
-					EXT_SUP_RATES_IE(pucIE)->ucLength;
+					ucRatesLen;
 				break;
 			case ELEM_ID_HT_OP:
 				/* 61 *//* V *//* TODO: */

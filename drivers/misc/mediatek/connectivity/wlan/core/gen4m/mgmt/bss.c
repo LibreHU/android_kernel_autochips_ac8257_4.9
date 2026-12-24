@@ -1099,6 +1099,43 @@ bssComposeBeaconProbeRespFrameHeaderAndFF(IN uint8_t *pucBuffer,
 	/* NOTE(Kevin): Optimized for ARM */
 }		/* end of bssComposeBeaconProbeRespFrameHeaderAndFF() */
 
+/*---------------------------------------------------------------------------*/
+/*!
+ * @brief Append the IEs of a table to the packet of prBeacon. Some come from
+ *        hostapd: an IE is left out when the packet has no room for it.
+ *
+ * @param[in] prAdapter         Pointer to the Adapter structure.
+ * @param[in] prMsduInfo        prBeacon of the BSS.
+ * @param[in] prIeArray         Table of the IEs.
+ * @param[in] u4IeArraySize     Number of entries of the table.
+ *
+ * @return (none)
+ */
+/*---------------------------------------------------------------------------*/
+void bssAppendBeaconIEs(IN struct ADAPTER *prAdapter,
+			IN struct MSDU_INFO *prMsduInfo,
+			IN struct APPEND_VAR_IE_ENTRY *prIeArray,
+			IN uint32_t u4IeArraySize)
+{
+	uint32_t i, u4IeLen;
+
+	for (i = 0; i < u4IeArraySize; i++) {
+		if (!prIeArray[i].pfnAppendIE)
+			continue;
+
+		u4IeLen = prIeArray[i].u2EstimatedFixedIELen;
+		if (!u4IeLen && prIeArray[i].pfnCalculateVariableIELen)
+			u4IeLen = prIeArray[i].pfnCalculateVariableIELen(
+				prAdapter, prMsduInfo->ucBssIndex, NULL);
+		if (prMsduInfo->u2FrameLength + u4IeLen > BSS_BEACON_PKT_LEN) {
+			DBGLOG(P2P, WARN, "No room for IE %u of %u bytes\n",
+				i, u4IeLen);
+			continue;
+		}
+		prIeArray[i].pfnAppendIE(prAdapter, prMsduInfo);
+	}
+}
+
 uint32_t bssUpdateBeaconContent(IN struct ADAPTER
 				*prAdapter, IN uint8_t uBssIndex)
 {
@@ -1124,7 +1161,6 @@ uint32_t bssUpdateBeaconContentEx(IN struct ADAPTER *prAdapter,
 	struct BSS_INFO *prBssInfo;
 	struct MSDU_INFO *prMsduInfo;
 	struct WLAN_BEACON_FRAME *prBcnFrame;
-	uint32_t i;
 
 	DEBUGFUNC("bssUpdateBeaconContent");
 	DBGLOG(INIT, LOUD, "\n");
@@ -1173,13 +1209,8 @@ uint32_t bssUpdateBeaconContentEx(IN struct ADAPTER *prAdapter,
 	/* 4 <4> Compose IEs in MSDU_INFO_T */
 
 	/* Append IE for Beacon */
-	for (i = 0;
-	     i < sizeof(txBcnIETable) / sizeof(struct APPEND_VAR_IE_ENTRY);
-	     i++) {
-		if (txBcnIETable[i].pfnAppendIE)
-			txBcnIETable[i].pfnAppendIE(prAdapter, prMsduInfo);
-
-	}
+	bssAppendBeaconIEs(prAdapter, prMsduInfo, txBcnIETable,
+		sizeof(txBcnIETable) / sizeof(struct APPEND_VAR_IE_ENTRY));
 
 	prBcnFrame = (struct WLAN_BEACON_FRAME *)prMsduInfo->prPacket;
 

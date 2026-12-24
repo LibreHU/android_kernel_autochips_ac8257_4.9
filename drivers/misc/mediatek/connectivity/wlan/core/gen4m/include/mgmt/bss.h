@@ -260,6 +260,16 @@ uint32_t ibssCheckCapabilityForAdHocMode(
 void ibssInitForAdHoc(IN struct ADAPTER *prAdapter,
 		      IN struct BSS_INFO *prBssInfo);
 
+/* size of the packet of prBeacon */
+#define BSS_BEACON_PKT_LEN \
+	((uint32_t)(OFFSET_OF(struct WLAN_BEACON_FRAME, aucInfoElem[0]) + \
+	MAX_IE_LENGTH))
+
+void bssAppendBeaconIEs(IN struct ADAPTER *prAdapter,
+			IN struct MSDU_INFO *prMsduInfo,
+			IN struct APPEND_VAR_IE_ENTRY *prIeArray,
+			IN uint32_t u4IeArraySize);
+
 uint32_t bssUpdateBeaconContent(IN struct ADAPTER
 				*prAdapter, IN uint8_t uBssIndex);
 
